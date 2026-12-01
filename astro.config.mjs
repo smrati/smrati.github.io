@@ -54,6 +54,10 @@ export default defineConfig({
 					items: [{ autogenerate: { directory: 'llms' } }],
 				},
 				{
+					label: 'LangChain',
+					items: [{ autogenerate: { directory: 'langchain' } }],
+				},
+				{
 					label: 'RAG & Vector Databases',
 					items: [{ autogenerate: { directory: 'rag' } }],
 				},
