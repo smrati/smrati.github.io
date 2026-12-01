@@ -2,6 +2,8 @@
 title: Langchain quick start guide
 description: Most of the things you should learn on day 1 of your langchain journey
 date: 2026-11-22
+sidebar:
+  order: 2
 ---
 
 # Langchain
@@ -17,14 +19,15 @@ These notes are based on following langchain packages
 
 ## Table of Contents
 
-1. [How to use langchain to invoke an LLM ?](#1-invoke-an-llm)
+1. [How to use langchain to invoke an LLM ?](#1-how-to-use-langchain-to-invoke-an-llm-)
 2. [Message Types in langchain](#2-message-types-in-langchain)
-3. [How to use ChatOllama class ?](#3-how-to-use-chat-ollama-class)
+3. [How to use ChatOllama class ?](#3-how-to-use-chatollama-class)
 4. [Using Prompt templates ?](#4-using-prompt-templates)
 5. [How to do few shot prompting ?](#5-how-to-do-few-shot-prompting)
-6. [Generate structured response using langchain](#6-structured-response)
-7. [Runnables ?](#1-runnables)
-8. [How to use langchain to invoke an LLM ?](#1-invoke-an-llm)
+6. [Generate structured response using langchain](#6-generate-structured-response-using-langchain)
+7. [Traces in langchain](#7-traces-in-langchain)
+8. [Callback handlers](#callback-handlers)
+9. [Runnables ?](#7-runnables)
 ---
 
 ## 1. How to use langchain to invoke an LLM ?

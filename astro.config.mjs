@@ -9,6 +9,11 @@ import rehypeKatex from 'rehype-katex';
 // https://astro.build/config
 export default defineConfig({
 	site: 'https://smrati.github.io',
+	redirects: {
+		// The quick start moved from the llms section into the dedicated
+		// langchain section. The old URL is still live, so keep it working.
+		'/llms/langchain_quick_start': '/langchain/langchain-quick-start',
+	},
 	markdown: {
 		processor: unified({
 			remarkPlugins: [remarkMath],
@@ -38,8 +43,8 @@ export default defineConfig({
 					href: 'https://www.linkedin.com/in/smrati/',
 				},
 			],
-			sidebar: [
-				{ label: 'All articles', link: '/articles/' },
+		sidebar: [
+			{ label: 'All articles', link: '/articles/' },
 				{
 					label: 'Python Engineering',
 					items: [{ autogenerate: { directory: 'python' } }],

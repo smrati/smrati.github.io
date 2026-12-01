@@ -2,6 +2,8 @@
 title: LangChain Runnables
 description: The interface every LangChain component shares - composing, streaming, batching, config, retries and branching
 date: 2026-12-02
+sidebar:
+  order: 8
 ---
 
 # LangChain Runnables
