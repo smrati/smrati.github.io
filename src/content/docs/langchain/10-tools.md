@@ -264,7 +264,7 @@ Two things are required, and the second one is easy to miss.
 ValueError: Expected to have a matching ToolMessage in Command.update for tool 'command_update', got: []. Every tool call in the message history MUST have a corresponding ToolMessage.
 ```
 
-**`Command` is how a tool changes the graph's state.** It is the same mechanism the multi-agent handoff pattern uses - see [multi-agent patterns](13-multi-agent.md).
+**`Command` is how a tool changes the graph's state.** It is the same mechanism the multi-agent handoff pattern uses - see [multi-agent patterns](/langchain/13-multi-agent/).
 
 ---
 

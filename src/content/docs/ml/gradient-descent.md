@@ -11,9 +11,9 @@ date: 2026-11-22
 > you can follow every number here. This tutorial explains how neural
 > networks — and LLMs — actually *learn* from data.
 
-In the main tutorial ([llm_token_prediction_walkthrough.md](llm_token_prediction_walkthrough.md)),
-we showed how an LLM *uses* its weights to predict the next word. But we never
-explained **where those weights come from**. This tutorial fills that gap.
+In the main tutorial, we showed how an LLM *uses* its weights to predict the
+next word. But we never explained **where those weights come from**. This
+tutorial fills that gap.
 
 Every weight — every number in every embedding and every matrix — is learned
 through a process called **gradient descent**, powered by a technique called

@@ -266,7 +266,7 @@ trimmed = history[-2:]
    human      'What did I say my name was?'
 ```
 
-The name is gone. Trimming is a policy decision with a real cost, not a free win - and there is no `TrimMessages` in langchain-core 1.8.5, so writing that policy is on you. The [memory lesson](14-memory-and-context.md) does it by hand.
+The name is gone. Trimming is a policy decision with a real cost, not a free win - and there is no `TrimMessages` in langchain-core 1.8.5, so writing that policy is on you. The [memory lesson](/langchain/14-memory-and-context/) does it by hand.
 
 ### The placeholder can be optional
 

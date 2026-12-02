@@ -74,29 +74,29 @@ That is the lesson. You cannot learn that `json_mode` guarantees JSON but not *y
 
 | # | Lesson | What it settles |
 | --- | --- | --- |
-| 1 | [LangChain quick start](langchain-quick-start.md) | The broad sweep: models, messages, prompts, structured output, traces |
-| 2 | [Models and providers](01-models.md) | Which API gets called, and why the model name decides |
-| 3 | [Messages](02-messages.md) | What actually travels between you and the model |
-| 4 | [Prompts](03-prompts.md) | Turning variables into messages |
-| 5 | [Output parsers](04-output-parsers.md) | Turning a reply into a Python object |
-| 6 | [Structured output](05-structured-output.md) | The three methods, and which one works |
-| 7 | [LangChain Runnables](langchain-runnables.md) | The interface everything shares |
-| 8 | [Documents and chunking](06-documents-and-chunking.md) | What a retrievable unit of text is |
-| 9 | [Embeddings](07-embeddings.md) | Text as numbers, and what similarity means |
-| 10 | [Vector stores and retrievers](08-vector-stores.md) | Searching, and filtering |
-| 11 | [RAG](09-rag.md) | Putting it together - and the cost of it |
-| 12 | [Tools](10-tools.md) | Handing the model a function |
-| 13 | [Agents](11-agents.md) | The loop, the state, the prompt |
-| 14 | [Middleware](12-middleware.md) | The harness around the loop |
-| 15 | [Multi-agent patterns](13-multi-agent.md) | Handoffs, subagents, routers |
-| 16 | [Memory and context](14-memory-and-context.md) | What survives between calls |
-| 17 | [The LangGraph API](15-langgraph.md) | Nodes, edges, state, reducers |
-| 18 | [Persistence and human-in-the-loop](16-persistence-and-hitl.md) | Checkpoints, interrupts, time travel |
-| 19 | [Subgraphs and the functional API](17-subgraphs-and-functional-api.md) | Composing graphs |
-| 20 | [Observability](18-observability.md) | Watching a chain run |
-| 21 | [Testing and evaluation](19-testing-and-evaluation.md) | Asserting on values, and on meaning |
-| 22 | [Deployment](20-deployment.md) | Configuration, streaming, what changes |
-| 23 | [Capstone](21-capstone.md) | All of it, in one application |
+| 1 | [LangChain quick start](/langchain/langchain-quick-start/) | The broad sweep: models, messages, prompts, structured output, traces |
+| 2 | [Models and providers](/langchain/01-models/) | Which API gets called, and why the model name decides |
+| 3 | [Messages](/langchain/02-messages/) | What actually travels between you and the model |
+| 4 | [Prompts](/langchain/03-prompts/) | Turning variables into messages |
+| 5 | [Output parsers](/langchain/04-output-parsers/) | Turning a reply into a Python object |
+| 6 | [Structured output](/langchain/05-structured-output/) | The three methods, and which one works |
+| 7 | [LangChain Runnables](/langchain/langchain-runnables/) | The interface everything shares |
+| 8 | [Documents and chunking](/langchain/06-documents-and-chunking/) | What a retrievable unit of text is |
+| 9 | [Embeddings](/langchain/07-embeddings/) | Text as numbers, and what similarity means |
+| 10 | [Vector stores and retrievers](/langchain/08-vector-stores/) | Searching, and filtering |
+| 11 | [RAG](/langchain/09-rag/) | Putting it together - and the cost of it |
+| 12 | [Tools](/langchain/10-tools/) | Handing the model a function |
+| 13 | [Agents](/langchain/11-agents/) | The loop, the state, the prompt |
+| 14 | [Middleware](/langchain/12-middleware/) | The harness around the loop |
+| 15 | [Multi-agent patterns](/langchain/13-multi-agent/) | Handoffs, subagents, routers |
+| 16 | [Memory and context](/langchain/14-memory-and-context/) | What survives between calls |
+| 17 | [The LangGraph API](/langchain/15-langgraph/) | Nodes, edges, state, reducers |
+| 18 | [Persistence and human-in-the-loop](/langchain/16-persistence-and-hitl/) | Checkpoints, interrupts, time travel |
+| 19 | [Subgraphs and the functional API](/langchain/17-subgraphs-and-functional-api/) | Composing graphs |
+| 20 | [Observability](/langchain/18-observability/) | Watching a chain run |
+| 21 | [Testing and evaluation](/langchain/19-testing-and-evaluation/) | Asserting on values, and on meaning |
+| 22 | [Deployment](/langchain/20-deployment/) | Configuration, streaming, what changes |
+| 23 | [Capstone](/langchain/21-capstone/) | All of it, in one application |
 
 Two of these already existed and are kept as they were: the **quick start** is the broad sweep, and **Runnables** is the LCEL core. Everything else was written for this course.
 

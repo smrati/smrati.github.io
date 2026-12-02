@@ -101,7 +101,7 @@ print(f"  chunks -> {len(chunks)} ({len(chunks) - len(with_text)} empty)")
   chunks -> 49 (14 empty)
 ```
 
-Filter the empty ones - see the [models lesson](01-models.md) for why a thinking model sends them.
+Filter the empty ones - see the [models lesson](/langchain/01-models/) for why a thinking model sends them.
 
 ### `astream_log`: the tokens plus the steps
 
