@@ -48,7 +48,7 @@ def transfer_to_specialist(runtime) -> Command:
     )
 ```
 
-The `ToolMessage` is required - the same rule as in the [tools lesson](10-tools.md). The model asked a question, and it expects an answer with the same id.
+The `ToolMessage` is required - the same rule as in the [tools lesson](/langchain/10-tools/). The model asked a question, and it expects an answer with the same id.
 
 ### The prompt reads the state
 

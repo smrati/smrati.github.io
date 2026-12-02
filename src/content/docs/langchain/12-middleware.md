@@ -123,7 +123,7 @@ This stops an agent that is going round in circles. It is the cheapest safety ne
 middleware=[ToolCallLimitMiddleware(thread_limit=2, exit_behavior="end")]
 ```
 
-This stops the model from calling the same tool over and over. In the [RAG lesson](09-rag.md) an uncapped agent made twelve searches for one question.
+This stops the model from calling the same tool over and over. In the [RAG lesson](/langchain/09-rag/) an uncapped agent made twelve searches for one question.
 
 ### Summarising a long conversation
 

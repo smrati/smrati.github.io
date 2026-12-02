@@ -50,9 +50,9 @@ class KeywordEmbeddings(Embeddings):
         return self._vector(text)
 ```
 
-It counts words and weights them by how rare they are across the corpus. It understands shared words, not meaning - and that is enough for the [retrieval lessons](08-vector-stores.md) to show real results.
+It counts words and weights them by how rare they are across the corpus. It understands shared words, not meaning - and that is enough for the [retrieval lessons](/langchain/08-vector-stores/) to show real results.
 
-**The point is the shape of the interface.** Swap this for a real embedding model and every other line of the [vector store](08-vector-stores.md) and [RAG](09-rag.md) lessons stays the same.
+**The point is the shape of the interface.** Swap this for a real embedding model and every other line of the [vector store](/langchain/08-vector-stores/) and [RAG](/langchain/09-rag/) lessons stays the same.
 
 ### What a vector looks like
 

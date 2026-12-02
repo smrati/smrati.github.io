@@ -30,7 +30,7 @@ Three tools, each from a different lesson.
 
 ### Search the knowledge base
 
-From [RAG](09-rag.md) - the retriever, wrapped as a tool:
+From [RAG](/langchain/09-rag/) - the retriever, wrapped as a tool:
 
 ```python
 @tool
@@ -47,7 +47,7 @@ def search_knowledge_base(query: str) -> str:
 
 ### Look up an order
 
-From [tools](10-tools.md) - a plain function with a docstring and type hints:
+From [tools](/langchain/10-tools/) - a plain function with a docstring and type hints:
 
 ```python
 @tool
@@ -58,7 +58,7 @@ def look_up_order(order_id: str) -> str:
 
 ### Save a note
 
-From [tools](10-tools.md) - a tool that changes the state, which means a `Command` and a `ToolMessage`:
+From [tools](/langchain/10-tools/) - a tool that changes the state, which means a `Command` and a `ToolMessage`:
 
 ```python
 @tool
@@ -111,11 +111,11 @@ Every line of that is from a different lesson:
 
 | Line | Lesson |
 | --- | --- |
-| `model=chat_model()` | [models](01-models.md) - an instance, because a string cannot infer a provider |
-| `state_schema=SupportState` | [agents](11-agents.md) - a TypedDict that subclasses `AgentState` |
-| `checkpointer=InMemorySaver()` | [memory](14-memory-and-context.md) - one thread |
-| `middleware=[ToolCallLimitMiddleware(...)]` | [middleware](12-middleware.md) - the cheapest safety net there is |
-| `system_prompt=(...)` | [agents](11-agents.md) - behaviour, not capability |
+| `model=chat_model()` | [models](/langchain/01-models/) - an instance, because a string cannot infer a provider |
+| `state_schema=SupportState` | [agents](/langchain/11-agents/) - a TypedDict that subclasses `AgentState` |
+| `checkpointer=InMemorySaver()` | [memory](/langchain/14-memory-and-context/) - one thread |
+| `middleware=[ToolCallLimitMiddleware(...)]` | [middleware](/langchain/12-middleware/) - the cheapest safety net there is |
+| `system_prompt=(...)` | [agents](/langchain/11-agents/) - behaviour, not capability |
 
 ---
 

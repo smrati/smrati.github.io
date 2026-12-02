@@ -149,7 +149,7 @@ prompt = ChatPromptTemplate.from_messages(
 
 ### 2. A parser
 
-`PydanticOutputParser`, covered in the [output parsers lesson](04-output-parsers.md).
+`PydanticOutputParser`, covered in the [output parsers lesson](/langchain/04-output-parsers/).
 
 ### 3. A retry
 

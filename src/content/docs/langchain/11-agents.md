@@ -105,7 +105,7 @@ The model made **two tool calls in one turn**, and they both ran. That is the po
        or answers
 ```
 
-The agent stops when the model answers without asking for a tool. Nothing else ends it - which is why you want a limit. See [middleware](12-middleware.md).
+The agent stops when the model answers without asking for a tool. Nothing else ends it - which is why you want a limit. See [middleware](/langchain/12-middleware/).
 
 ---
 

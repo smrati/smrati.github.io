@@ -60,7 +60,7 @@ first.metadata["custom"] = "anything you like"
   after adding a key -> anything you like
 ```
 
-Free-form, and the vector store only uses it for filtering. What you put in it is up to you - but see the [vector stores lesson](08-vector-stores.md), because the filter you can express depends on the store.
+Free-form, and the vector store only uses it for filtering. What you put in it is up to you - but see the [vector stores lesson](/langchain/08-vector-stores/), because the filter you can express depends on the store.
 
 ---
 
@@ -131,7 +131,7 @@ A chunk is the unit that gets embedded **and** the unit that comes back from a s
 - **Too large** and the embedding is a blur of several topics. Every chunk looks a bit like every other chunk.
 - **No overlap** and a sentence can straddle a boundary and be lost.
 
-There is no right answer here. There is an answer that fits your documents and your questions - and the only way to find it is to measure your retrieval, which is what the [RAG lesson](09-rag.md) does.
+There is no right answer here. There is an answer that fits your documents and your questions - and the only way to find it is to measure your retrieval, which is what the [RAG lesson](/langchain/09-rag/) does.
 
 A practical starting point: chunk size around 200-500 tokens for prose, with an overlap of 10-20% of the chunk size. Then adjust based on what your searches actually return.
 
