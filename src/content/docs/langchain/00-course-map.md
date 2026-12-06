@@ -90,7 +90,7 @@ That is the lesson. You cannot learn that `json_mode` guarantees JSON but not *y
 | 14 | [Middleware](/langchain/12-middleware/) | The harness around the loop |
 | 15 | [Multi-agent patterns](/langchain/13-multi-agent/) | Handoffs, subagents, routers |
 | 16 | [Memory and context](/langchain/14-memory-and-context/) | What survives between calls |
-| 17 | [The LangGraph API](/langchain/15-langgraph/) | Nodes, edges, state, reducers |
+| 17 | [The LangGraph API](/langchain/15-langgraph/) | Nodes, edges, state, reducers, patterns |
 | 18 | [Persistence and human-in-the-loop](/langchain/16-persistence-and-hitl/) | Checkpoints, interrupts, time travel |
 | 19 | [Subgraphs and the functional API](/langchain/17-subgraphs-and-functional-api/) | Composing graphs |
 | 20 | [Observability](/langchain/18-observability/) | Watching a chain run |

@@ -30,7 +30,7 @@ export default defineConfig({
 		starlight({
 			title: 'Engineering Notes',
 			description: 'Exploring software engineering, AI and distributed systems',
-			customCss: ['katex/dist/katex.min.css'],
+			customCss: ['katex/dist/katex.min.css', './src/styles/quiz.css'],
 			social: [
 				{
 					icon: 'github',
