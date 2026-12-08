@@ -80,6 +80,8 @@ uv run python course/15_graph/00_state_graph.py
 uv run python course/16_persistence/01_interrupt.py
 ```
 
+**Every lesson shows the whole script**, with the command to run it printed above the code block, and the real output of that run printed below it. Copy one block into a file and you have a working program - there is nothing to assemble from a second block.
+
 Where a lesson quotes numbers, they are from one run on a given day, and the article says so.
 
 ---
@@ -91,6 +93,8 @@ The same three rules as the LangChain course, and they are worth repeating becau
 - **Credentials never appear in source.** The model factory reads the environment.
 - **Errors teach.** Where a script expects a failure, it catches the specific exception and says what it means.
 - **The script is the source of truth.** Every code block in these articles came from a file you can run. If an article and the script ever disagree, the script is right.
+
+That last rule is why a lesson shows the whole script rather than a fragment of it. The article and the script are the same text, so they cannot drift apart.
 
 ---
 
