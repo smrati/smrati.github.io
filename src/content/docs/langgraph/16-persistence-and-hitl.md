@@ -3,7 +3,7 @@ title: "LangGraph: Persistence and human-in-the-loop"
 description: Checkpoints that survive the process, interrupts that pause for a human, and replaying from the past
 date: 2026-12-02
 sidebar:
-  order: 3
+  order: 4
 ---
 
 # LangGraph: Persistence and human-in-the-loop

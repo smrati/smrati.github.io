@@ -51,11 +51,12 @@ Read [agents](/langchain/11-agents/) first. It defines the loop, the state and t
 
 | # | Lesson | What it settles |
 | --- | --- | --- |
-| 1 | [The LangGraph API](/langgraph/15-langgraph/) | Nodes, edges, state, reducers, patterns |
-| 2 | [Persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/) | Checkpoints, interrupts, time travel |
-| 3 | [Subgraphs and the functional API](/langgraph/17-subgraphs-and-functional-api/) | Composing graphs |
+| 1 | [The core workflow](/langgraph/18-core-workflow/) | Nodes, edges, routing, built up one lesson at a time |
+| 2 | [The LangGraph API](/langgraph/15-langgraph/) | Nodes, edges, state, reducers, patterns |
+| 3 | [Persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/) | Checkpoints, interrupts, time travel |
+| 4 | [Subgraphs and the functional API](/langgraph/17-subgraphs-and-functional-api/) | Composing graphs |
 
-Three lessons, in this order. The first one is the vocabulary - every later lesson assumes you know what a node and a reducer are.
+Four lessons, in this order. The first one is the walkthrough - it builds a graph from a single node up to a conversational agent, and it is the place to start. The second is the vocabulary, and it goes deeper on each of the ideas the walkthrough introduces: every later lesson assumes you know what a node and a reducer are.
 
 ---
 
@@ -65,14 +66,16 @@ The scripts live next to the LangChain ones, in the learning repository:
 
 ```
 course/
-  15_graph/        -> lesson 1
-  16_persistence/  -> lesson 2
-  17_subgraphs/    -> lesson 3
+  18_core_workflow/ -> lesson 1
+  15_graph/          -> lesson 2
+  16_persistence/    -> lesson 3
+  17_subgraphs/      -> lesson 4
 ```
 
 Each script is self-contained and prints numbered sections, so running it teaches the lesson without you having to read the article first:
 
 ```bash
+uv run python course/18_core_workflow/01_sequence.py
 uv run python course/15_graph/00_state_graph.py
 uv run python course/16_persistence/01_interrupt.py
 ```

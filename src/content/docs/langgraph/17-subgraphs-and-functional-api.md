@@ -3,7 +3,7 @@ title: "LangGraph: Subgraphs and the functional API"
 description: Composing graphs - putting one graph inside another, and the functional API for when you do not need a diagram
 date: 2026-12-02
 sidebar:
-  order: 4
+  order: 5
 ---
 
 # LangGraph: Subgraphs and the functional API

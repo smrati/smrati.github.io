@@ -3,14 +3,14 @@ title: "LangGraph: The API"
 description: Nodes, edges, state and reducers - the graph primitives that every agent is built from, and the difference between a node and a routing function
 date: 2026-12-06
 sidebar:
-  order: 2
+  order: 3
 ---
 
 # LangGraph: The API
 
 > **Audience:** Anyone who has used `create_agent` and wants to know what it built underneath.
 
-Part of the [LangGraph course](/langgraph/00-course-map/). If you have not met the agent loop yet, start with [agents](/langchain/11-agents/) - an agent is a compiled graph, and this lesson is about the graph.
+Part of the [LangGraph course](/langgraph/00-course-map/). If you have not met the agent loop yet, start with [agents](/langchain/11-agents/) - an agent is a compiled graph, and this lesson is about the graph. If you would rather build one of these yourself first, the [core workflow walkthrough](/langgraph/18-core-workflow/) takes a graph from a single node up to a conversational agent.
 
 Five scripts in `course/15_graph/`. Every agent is a compiled graph, so these five ideas are enough to build most of what people build agents for: nodes, edges, state, reducers - and the difference between a node and a routing function.
 
@@ -90,8 +90,10 @@ result = graph.invoke({"question": "What is the meaning of life?"})
 
 ```
   answer -> THE ANSWER TO 'WHAT IS THE MEANING OF LIFE?' IS 42.
-  steps  -> ['received', 'answered', 'shouted']
+  steps  -> ['shouted']
 ```
+
+`steps` has no reducer, so the last write wins - the `shout` node replaced the list rather than adding to it. [Section 2](#2-reducers) is about what to do about that.
 
 ### See the graph
 
@@ -101,16 +103,18 @@ print(graph.get_graph().draw_mermaid())
 
 ```
 graph TD;
-	__start__([__start__]):::first
+	__start__([<p>__start__</p>]):::first
 	receive(receive)
 	answer(answer)
 	shout(shout)
-	__end__([__end__]):::last
+	__end__([<p>__end__</p>]):::last
 	__start__ --> receive;
 	receive --> answer;
 	answer --> shout;
 	shout --> __end__;
 ```
+
+(The mermaid styling header and the `classDef` lines are omitted - they are colours, not graph structure.)
 
 There is no `draw_ascii()` in this version - it wants an extra dependency (`grandalf`) that LangChain does not require. Use `draw_mermaid()`.
 
