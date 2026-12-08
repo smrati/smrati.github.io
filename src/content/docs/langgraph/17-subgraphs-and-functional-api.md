@@ -1,14 +1,16 @@
 ---
-title: "LangChain: Subgraphs and the functional API"
+title: "LangGraph: Subgraphs and the functional API"
 description: Composing graphs - putting one graph inside another, and the functional API for when you do not need a diagram
 date: 2026-12-02
 sidebar:
-  order: 20
+  order: 4
 ---
 
-# LangChain: Subgraphs and the functional API
+# LangGraph: Subgraphs and the functional API
 
 > **Audience:** Anyone who has got a graph that is too big to hold in their head.
+
+Part of the [LangGraph course](/langgraph/00-course-map/). The graph itself is covered in [the API lesson](/langgraph/15-langgraph/).
 
 Two scripts in `course/17_subgraphs/`.
 

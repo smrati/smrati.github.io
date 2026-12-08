@@ -83,7 +83,7 @@ print(snapshot.next)
 
 The state is written after every step, so the next call can pick up where the last one stopped.
 
-`InMemorySaver` keeps it in RAM. A real deployment uses a database-backed checkpointer - see [persistence and human-in-the-loop](/langchain/16-persistence-and-hitl/).
+`InMemorySaver` keeps it in RAM. A real deployment uses a database-backed checkpointer - see [persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/).
 
 ---
 

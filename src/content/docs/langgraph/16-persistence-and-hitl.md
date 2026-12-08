@@ -1,14 +1,16 @@
 ---
-title: "LangChain: Persistence and human-in-the-loop"
+title: "LangGraph: Persistence and human-in-the-loop"
 description: Checkpoints that survive the process, interrupts that pause for a human, and replaying from the past
 date: 2026-12-02
 sidebar:
-  order: 19
+  order: 3
 ---
 
-# LangChain: Persistence and human-in-the-loop
+# LangGraph: Persistence and human-in-the-loop
 
 > **Audience:** Anyone who has needed to pause an agent and ask a person, or wanted to re-run a decision with different code.
+
+Part of the [LangGraph course](/langgraph/00-course-map/). The graph itself is covered in [the API lesson](/langgraph/15-langgraph/).
 
 Three scripts in `course/16_persistence/`.
 

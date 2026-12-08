@@ -1,14 +1,16 @@
 ---
-title: "LangChain: The LangGraph API"
+title: "LangGraph: The API"
 description: Nodes, edges, state and reducers - the graph primitives that every agent is built from, and the difference between a node and a routing function
 date: 2026-12-06
 sidebar:
-  order: 18
+  order: 2
 ---
 
-# LangChain: The LangGraph API
+# LangGraph: The API
 
 > **Audience:** Anyone who has used `create_agent` and wants to know what it built underneath.
+
+Part of the [LangGraph course](/langgraph/00-course-map/). If you have not met the agent loop yet, start with [agents](/langchain/11-agents/) - an agent is a compiled graph, and this lesson is about the graph.
 
 Five scripts in `course/15_graph/`. Every agent is a compiled graph, so these five ideas are enough to build most of what people build agents for: nodes, edges, state, reducers - and the difference between a node and a routing function.
 

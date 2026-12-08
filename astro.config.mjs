@@ -13,6 +13,11 @@ export default defineConfig({
 		// The quick start moved from the llms section into the dedicated
 		// langchain section. The old URL is still live, so keep it working.
 		'/llms/langchain_quick_start': '/langchain/langchain-quick-start',
+		// The graph lessons moved from the langchain section into their own
+		// langgraph section. Same pages, new URLs - keep the old ones working.
+		'/langchain/15-langgraph': '/langgraph/15-langgraph',
+		'/langchain/16-persistence-and-hitl': '/langgraph/16-persistence-and-hitl',
+		'/langchain/17-subgraphs-and-functional-api': '/langgraph/17-subgraphs-and-functional-api',
 	},
 	markdown: {
 		processor: unified({
@@ -61,6 +66,10 @@ export default defineConfig({
 				{
 					label: 'LangChain',
 					items: [{ autogenerate: { directory: 'langchain' } }],
+				},
+				{
+					label: 'LangGraph',
+					items: [{ autogenerate: { directory: 'langgraph' } }],
 				},
 				{
 					label: 'RAG & Vector Databases',
