@@ -25,7 +25,7 @@ Three scripts in `course/13_multi_agent/`. There are three shapes, and they diff
 
 ## 1. Handoffs
 
-There is no `handoff()` helper in this version of LangChain. **A handoff is a tool that returns a `Command`.** The `Command` updates the state, and the agent reads that state to decide how to behave next.
+There is no `handoff()` helper in this version of LangChain. **A handoff is a tool that returns a `Command`.** The `Command` updates the state, and the agent reads that state to decide how to behave next. (`Command` is a graph primitive - see [the LangGraph API](/langgraph/15-langgraph/).)
 
 ```python
 from langchain_core.messages import ToolMessage

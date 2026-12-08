@@ -34,7 +34,7 @@ agent = create_agent(model=chat_model(), tools=[get_weather, get_population])
   type -> CompiledStateGraph
 ```
 
-**An agent is a compiled graph, not a class.** That matters later - it means everything you know about LangGraph applies to it.
+**An agent is a compiled graph, not a class.** That matters later - it means everything you know about [LangGraph](/langgraph/00-course-map/) applies to it.
 
 ### Pass a model instance, not a string
 
