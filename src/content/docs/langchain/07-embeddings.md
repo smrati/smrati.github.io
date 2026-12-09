@@ -37,7 +37,7 @@ An embedding model has two methods that matter:
 
 ### The model used in this course
 
-LangChain ships `DeterministicFakeEmbedding`, which hashes the text. It is deterministic and reproducible, and it has **no idea what the words mean** - every query scores the same and retrieval cannot teach you anything.
+LangChain ships `DeterministicFakeEmbedding`, which samples a vector from a normal distribution, seeded by a hash of the text. It is deterministic and reproducible, and it has **no idea what the words mean** - two different questions get different but meaningless vectors, so retrieval cannot teach you anything.
 
 So this course uses a small TF-IDF model instead, in `course/_embeddings.py`:
 

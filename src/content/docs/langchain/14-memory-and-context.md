@@ -439,9 +439,10 @@ def main() -> None:
     print("\n== 5. where this belongs ==")
     print("  In a plain chain, trim before the prompt:")
     print("    history | trim | prompt | model")
-    print("  In an agent, use the middleware instead - ContextEditingMiddleware")
-    print("  and SummarizationMiddleware do this around the model call, and")
-    print("  can summarise instead of dropping.")
+    print("  In an agent, use the middleware instead - it runs around the")
+    print("  model call. ContextEditingMiddleware prunes old tool results,")
+    print("  and SummarizationMiddleware summarises the old turns instead of")
+    print("  dropping them.")
 
 
 if __name__ == "__main__":
@@ -479,9 +480,10 @@ if __name__ == "__main__":
 == 5. where this belongs ==
   In a plain chain, trim before the prompt:
     history | trim | prompt | model
-  In an agent, use the middleware instead - ContextEditingMiddleware
-  and SummarizationMiddleware do this around the model call, and
-  can summarise instead of dropping.
+  In an agent, use the middleware instead - it runs around the
+  model call. ContextEditingMiddleware prunes old tool results,
+  and SummarizationMiddleware summarises the old turns instead of
+  dropping them.
 ```
 
 ### A conversation that grew
@@ -504,7 +506,7 @@ In a plain chain, trim before the prompt:
     history | trim | prompt | model
 ```
 
-In an agent, use the middleware instead. `ContextEditingMiddleware` and `SummarizationMiddleware` do this around the model call - and `SummarizationMiddleware` can *summarise* the old turns instead of dropping them, which keeps the information at a fraction of the tokens.
+In an agent, use the middleware instead - it runs around the model call. `ContextEditingMiddleware` prunes old **tool results** (today `ClearToolUsesEdit` is the only strategy it supports), and `SummarizationMiddleware` goes further: it *summarises* the old turns instead of dropping them, which keeps the information at a fraction of the tokens.
 
 ---
 

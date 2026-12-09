@@ -345,7 +345,7 @@ This stops the model from calling the same tool over and over. In the [RAG lesso
 
 ### Falling back to another model
 
-The models you pass are the **fallbacks**. The agent keeps its own model as the primary - which is why the first argument is named `first_model` and reads like the primary. It is not.
+The models you pass are the **fallbacks**. The agent keeps its own model as the primary and tries it first; the middleware's models are tried in order after it fails. That is why the first parameter is called `first_model` and reads like the primary - it is the first *fallback*.
 
 ### All of them at once
 

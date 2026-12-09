@@ -226,7 +226,7 @@ Note the `RunnablePick` branch. Without it the original `topic` would not surviv
 
 ### RunnablePick: keep one key
 
-Gotcha: `RunnablePassthrough.pick` does not exist in langchain-core 1.8.5. It raises `TypeError: Runnable.pick() missing 1 required positional argument: 'keys'`. Use `RunnablePick(keys=...)` or the instance method `runnable.pick(key)`.
+Gotcha: `RunnablePassthrough.pick` exists, but it is `Runnable.pick` - an **instance** method. Called on the class, `RunnablePassthrough.pick('x')` passes `'x'` as `self` and raises `TypeError: Runnable.pick() missing 1 required positional argument: 'keys'`. Use an instance - `RunnablePassthrough().pick('x')` - or `RunnablePick(keys='x')`.
 
 ### RunnableLambda: a function is a Runnable
 
@@ -583,6 +583,10 @@ if __name__ == "__main__":
   orange   -> Orange
 ```
 
+### `batch_as_completed`
+
+`batch_as_completed` yields `(index, result)` pairs in **completion** order instead of input order. In the run above, input #2 finished last and came last - but it is still tagged with its original index, so completion order and identity do not get confused. If one input is slow, it does not hold up the others.
+
 ### Capping concurrency
 
 `max_concurrency` in the config caps how many inputs are in flight at once.
@@ -707,7 +711,7 @@ Tags and metadata are what LangSmith traces group by - that is their main purpos
 
 ### `run_name` never reaches the child step
 
-The `run_name` is gone. `patch_config` deletes it (`langchain_core/runnables/config.py:380-387`).
+The `run_name` is gone. `patch_config` deletes it (`langchain_core/runnables/config.py:381-385`).
 
 A `run_name` belongs to the run it was set on. The moment a chain steps into a child, the child gets its own callback manager, the parent's `run_name` is dropped, and the child never sees it. It names the trace run - it is not a field a downstream step can read.
 
@@ -1140,7 +1144,7 @@ The custom Runnable is a Runnable like any other.
 
 ## 10. Gotchas I hit
 
-- `RunnablePassthrough.pick` does not exist in langchain-core 1.8.5 - it raises `TypeError: Runnable.pick() missing 1 required positional argument: 'keys'`. Use `RunnablePick(keys=...)` or the instance method `runnable.pick(key)`.
+- `RunnablePassthrough.pick` is `Runnable.pick`, an instance method. Called on the class it raises `TypeError: Runnable.pick() missing 1 required positional argument: 'keys'`. Use `RunnablePassthrough().pick('x')` or `RunnablePick(keys='x')`.
 - `RunnablePassthrough.assign(...)` **is** a classmethod and takes keyword arguments only.
 - `StrOutputParser().invoke(an_ai_message)` returns a `TextAccessor` - a `str` subclass, so `isinstance(result, str)` is `True`, but `type(result)` is not `str`. A plain string input gives you a plain `str` back.
 - `prompt.invoke(...)` returns a `ChatPromptValue`, not a message. Use `.to_messages()`.
