@@ -296,8 +296,11 @@ def main() -> None:
     # --- 3. a file ----------------------------------------------------------------
     print("\n== 3. a file ==")
     log_file = Path(tempfile.gettempdir()) / "langchain_course_chain.log"
-    file_handler = FileCallbackHandler(str(log_file), mode="w")
-    chain.invoke({"colour": "yellow"}, config={"callbacks": [file_handler]})
+    # FileCallbackHandler wants a context manager - without one it is
+    # deprecated, and the warning prints the path of the Python
+    # installation, which is not portable.
+    with FileCallbackHandler(str(log_file), mode="w") as file_handler:
+        chain.invoke({"colour": "yellow"}, config={"callbacks": [file_handler]})
     print("  wrote", log_file.stat().st_size, "bytes to", log_file.name)
     for line in log_file.read_text().splitlines():
         if line.strip():
@@ -333,8 +336,6 @@ if __name__ == "__main__":
 ```
 
 ```
-/Volumes/my_slow_dis/learning/langchain_ecosystem/langchain/.venv/lib/python3.13/site-packages/langchain_core/callbacks/manager.py:314: LangChainPendingDeprecationWarning: Using FileCallbackHandler without a context manager is deprecated. Use 'with FileCallbackHandler(...) as handler:' instead.
-  event = getattr(handler, event_name)(*args, **kwargs)
 == 1. the handlers you get ==
   StdOutCallbackHandler   - one line per run, to stdout
   ConsoleCallbackHandler  - the full input and output of each step
@@ -388,7 +389,7 @@ if __name__ == "__main__":
     "Human: Name one orange fruit, nothing else."
   ]
 }
-[llm/end] [chain:RunnableSequence > llm:ChatOpenAI] [1.22s] Exiting LLM run with output:
+[llm/end] [chain:RunnableSequence > llm:ChatOpenAI] [1.69s] Exiting LLM run with output:
 {
   "generations": [
     [
@@ -415,13 +416,13 @@ if __name__ == "__main__":
             },
             "response_metadata": {
               "token_usage": {
-                "completion_tokens": 23,
+                "completion_tokens": 27,
                 "prompt_tokens": 210,
-                "total_tokens": 233,
+                "total_tokens": 237,
                 "completion_tokens_details": {
                   "accepted_prediction_tokens": null,
                   "audio_tokens": null,
-                  "reasoning_tokens": 19,
+                  "reasoning_tokens": 23,
                   "rejected_prediction_tokens": null,
                   "text_tokens": null
                 },
@@ -437,21 +438,21 @@ if __name__ == "__main__":
               "model_provider": "openai",
               "model_name": "<your-model-id>",
               "system_fingerprint": null,
-              "id": "0767bc18b14f71ef2cdd107e39e9d473",
+              "id": "076808b9080c76e48ce63ee519240e10",
               "finish_reason": "stop",
               "logprobs": null
             },
             "type": "ai",
-            "id": "lc_run--01a257d7-88dc-7192-912c-a715d06a7151-0",
+            "id": "lc_run--01a25902-dbe3-777d-ad0a-5451d94074bc-0",
             "usage_metadata": {
               "input_tokens": 210,
-              "output_tokens": 23,
-              "total_tokens": 233,
+              "output_tokens": 27,
+              "total_tokens": 237,
               "input_token_details": {
                 "cache_read": 0
               },
               "output_token_details": {
-                "reasoning": 19
+                "reasoning": 23
               }
             },
             "tool_calls": [],
@@ -463,13 +464,13 @@ if __name__ == "__main__":
   ],
   "llm_output": {
     "token_usage": {
-      "completion_tokens": 23,
+      "completion_tokens": 27,
       "prompt_tokens": 210,
-      "total_tokens": 233,
+      "total_tokens": 237,
       "completion_tokens_details": {
         "accepted_prediction_tokens": null,
         "audio_tokens": null,
-        "reasoning_tokens": 19,
+        "reasoning_tokens": 23,
         "rejected_prediction_tokens": null,
         "text_tokens": null
       },
@@ -485,7 +486,7 @@ if __name__ == "__main__":
     "model_provider": "openai",
     "model_name": "<your-model-id>",
     "system_fingerprint": null,
-    "id": "0767bc18b14f71ef2cdd107e39e9d473"
+    "id": "076808b9080c76e48ce63ee519240e10"
   },
   "run": null,
   "type": "LLMResult"
@@ -496,7 +497,7 @@ if __name__ == "__main__":
 {
   "output": "Orange"
 }
-[chain/end] [chain:RunnableSequence] [1.22s] Exiting Chain run with output:
+[chain/end] [chain:RunnableSequence] [1.69s] Exiting Chain run with output:
 {
   "output": "Orange"
 }

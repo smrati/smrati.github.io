@@ -10,7 +10,9 @@ sidebar:
 
 > **Audience:** Anyone who has written a LangChain chain and wants to know what the pieces underneath actually do - how `|` composes, why streaming sometimes stops dead, how `batch` schedules work, and how to make a chain fail gracefully.
 
-Everything below comes from a set of ten scripts I wrote and ran against an OpenAI-compatible endpoint. The numbers are measurements from a single run, not constants - I say so again where it matters.
+Part of the [LangChain course](/langchain/00-course-map/). Nine scripts in `runnables/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+
+Everything below comes from scripts I wrote and ran against an OpenAI-compatible endpoint. The numbers are measurements from a single run, not constants - I say so again where it matters.
 
 Versions used:
 
@@ -23,14 +25,14 @@ Versions used:
 ## Table of Contents
 
 1. [The one interface everything shares](#1-the-one-interface-everything-shares)
-2. [invoke, stream, batch - and their async twins](#2-invoke-stream-batch---and-their-async-twins)
-3. [Composing runnables](#3-composing-runnables)
-4. [Where streaming stalls - and how to fix it](#4-where-streaming-stalls---and-how-to-fix-it)
-5. [Batch and concurrency](#5-batch-and-concurrency)
-6. [RunnableConfig: tags, metadata and limits](#6-runnableconfig-tags-metadata-and-limits)
-7. [Retries and fallbacks](#7-retries-and-fallbacks)
-8. [Conditional routing with RunnableBranch](#8-conditional-routing-with-runnablebranch)
-9. [Seeing a chain as a graph](#9-seeing-a-chain-as-a-graph)
+2. [Composing runnables](#2-composing-runnables)
+3. [Where streaming stalls - and how to fix it](#3-where-streaming-stalls---and-how-to-fix-it)
+4. [Batch and concurrency](#4-batch-and-concurrency)
+5. [RunnableConfig: tags, metadata and limits](#5-runnableconfig-tags-metadata-and-limits)
+6. [Retries and fallbacks](#6-retries-and-fallbacks)
+7. [Conditional routing with RunnableBranch](#7-conditional-routing-with-runnablebranch)
+8. [Seeing a chain as a graph](#8-seeing-a-chain-as-a-graph)
+9. [Writing your own Runnable](#9-writing-your-own-runnable)
 10. [Gotchas I hit](#10-gotchas-i-hit)
 11. [Running the experiments yourself](#11-running-the-experiments-yourself)
 
@@ -49,643 +51,941 @@ A Runnable is anything in LangChain that implements one interface. Prompts, chat
 
 Plus a set of composition methods: `pipe` (and the `|` operator), `with_config`, `with_retry`, `with_fallbacks`, `with_listeners`, and `get_graph`.
 
-Everything comes from one module:
+The script - `runnables/01_the_interface.py`:
 
-```python
-from langchain_core.runnables import (
-    Runnable,               # the base class
-    RunnableSequence,       # what `a | b` builds
-    RunnableParallel,       # fan-out (aliased as RunnableMap)
-    RunnableLambda,         # wraps a plain function
-    RunnablePassthrough,    # identity
-    RunnableBranch,         # conditional routing
-    RunnableConfig,         # the per-call config object
-)
+```bash
+uv run python runnables/01_the_interface.py
 ```
 
-### Setting up the model
-
-Everything I ran talks to an OpenAI-compatible endpoint, configured through the environment - never a literal key in a source file:
-
 ```python
-import os
+"""The Runnable interface — the one abstraction everything in LangChain shares.
 
-from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
+A Runnable is anything with these methods:
 
-load_dotenv()
+    invoke / ainvoke      run once, get one output
+    stream / astream      run once, get an iterator of partial outputs
+    batch  / abatch       run many inputs (concurrently by default)
+    transform/atransform  map a stream of inputs to a stream of outputs
 
+Prompts, models, output parsers, retrievers and your own functions are all
+Runnables. That is why they can be glued together with `|`.
 
-def chat_model() -> ChatOpenAI:
-    """A ChatOpenAI pointed at the OpenAI-compatible endpoint in the environment."""
-    return ChatOpenAI(
-        model=os.environ["LLM_MODEL"],
-        base_url=os.environ["LLM_BASE_URL"],
-        api_key=os.environ["LLM_API_KEY"],
-        # Most OpenAI-compatible servers implement /v1/chat/completions only.
-        # LangChain infers the API from the model name independently of base_url,
-        # so without this it can silently route to /v1/responses.
-        use_responses_api=False,
-        temperature=0,
-    )
-```
+    uv run python runnables/01_the_interface.py
+"""
 
-That `use_responses_api=False` is not optional against a generic OpenAI-compatible server. LangChain decides which API to use from the *model name*, not from the `base_url` you gave it, so a model id that looks like a first-party one gets routed to `/v1/responses` - which many compatible servers do not implement at all.
+from __future__ import annotations
 
-Three pieces, three different classes, all Runnables:
+import asyncio
 
-```python
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
-prompt = ChatPromptTemplate.from_messages(
-    [
-        ("system", "You are a terse assistant."),
-        ("user", "Name one mineral and nothing else."),
-    ]
-)
-model = chat_model()
-parser = StrOutputParser()
+from _common import chat_model
+
+
+def main() -> None:
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", "You are a terse assistant."),
+            ("user", "Name one mineral and nothing else."),
+        ]
+    )
+    model = chat_model()
+    parser = StrOutputParser()
+
+    # --- 1. every piece is a Runnable ---------------------------------------
+    print("== 1. every piece is a Runnable ==")
+    for name, runnable in [("prompt", prompt), ("model", model), ("parser", parser)]:
+        print(f"{name:8} -> {type(runnable).__name__}")
+
+    # --- 2. invoke ----------------------------------------------------------
+    print("\n== 2. invoke ==")
+    prompt_value = prompt.invoke({"topic": "quartz"})
+    print("prompt.invoke ->", type(prompt_value).__name__)
+    print("  ", prompt_value.to_messages()[0].content)
+
+    ai_message = model.invoke(prompt_value)
+    print("model.invoke  ->", type(ai_message).__name__)
+    print("  ", ai_message.content)
+
+    text = parser.invoke(ai_message)
+    print("parser.invoke ->", type(text).__name__)
+    print("  ", text)
+
+    # --- 3. the same thing as a composed chain ------------------------------
+    print("\n== 3. composed with | ==")
+    chain = prompt | model | parser
+    print("chain type ->", type(chain).__name__)
+    print("result    ->", chain.invoke({"topic": "quartz"}))
+
+    # --- 4. stream ----------------------------------------------------------
+    print("\n== 4. stream ==")
+    print("(each chunk is a partial output of the *last* step in the chain)")
+    chunks = list(chain.stream({"topic": "quartz"}))
+    for index, chunk in enumerate(chunks):
+        if chunk:
+            print(f"  chunk {index}: {chunk!r}")
+    empty = sum(1 for chunk in chunks if not chunk)
+    print(f"  ({len(chunks)} chunks total, {empty} of them empty — the")
+    print("   model is a 'thinking' model and its reasoning tokens arrive as")
+    print("   empty content chunks)")
+
+    # --- 5. batch -----------------------------------------------------------
+    print("\n== 5. batch ==")
+    results = chain.batch([{"topic": "quartz"}, {"topic": "mica"}])
+    print("results ->", results)
+
+    # --- 6. async variants --------------------------------------------------
+    print("\n== 6. async ==")
+
+    async def run_async() -> None:
+        out = await chain.ainvoke({"topic": "quartz"})
+        print("ainvoke ->", out)
+
+        chunks = [chunk async for chunk in chain.astream({"topic": "quartz"})]
+        print("astream ->", [chunk for chunk in chunks if chunk])
+
+        many = await chain.abatch([{"topic": "quartz"}, {"topic": "mica"}])
+        print("abatch  ->", many)
+
+    asyncio.run(run_async())
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ```
+== 1. every piece is a Runnable ==
 prompt   -> ChatPromptTemplate
 model    -> ChatOpenAI
 parser   -> StrOutputParser
-```
 
----
-
-## 2. invoke, stream, batch - and their async twins
-
-### 2.1 invoke
-
-`invoke` runs the runnable once and gives you one output. The output type is whatever that runnable produces - which is not always what you expect:
-
-```python
-prompt_value = prompt.invoke({"topic": "quartz"})
-print(type(prompt_value).__name__)           # ChatPromptValue
-print(prompt_value.to_messages()[0].content) # the system message
-
-ai_message = model.invoke(prompt_value)
-print(type(ai_message).__name__)             # AIMessage
-
-text = parser.invoke(ai_message)
-print(type(text).__name__)                   # TextAccessor
-```
-
-Output:
-
-```
+== 2. invoke ==
 prompt.invoke -> ChatPromptValue
    You are a terse assistant.
 model.invoke  -> AIMessage
    Quartz
 parser.invoke -> TextAccessor
    Quartz
+
+== 3. composed with | ==
+chain type -> RunnableSequence
+result    -> Quartz
+
+== 4. stream ==
+(each chunk is a partial output of the *last* step in the chain)
+  chunk 2: 'Quartz'
+  (5 chunks total, 4 of them empty — the
+   model is a 'thinking' model and its reasoning tokens arrive as
+   empty content chunks)
+
+== 5. batch ==
+results -> ['Quartz', 'Quartz']
+
+== 6. async ==
+ainvoke -> Quartz
+astream -> ['Quartz']
+abatch  -> ['Quartz', 'Quartz']
 ```
 
-Two traps in three lines:
+### Two traps in three lines
 
 - `prompt.invoke(...)` returns a `ChatPromptValue`, not a message. Call `.to_messages()` to get at the text.
 - `StrOutputParser().invoke(an_ai_message)` returns a `TextAccessor` - a `str` subclass. `isinstance(result, str)` is `True`, but `type(result) is str` is `False`. (Hand it a plain string and you get a plain `str` back.) Code that checks `type(x) is str` will misbehave on the message path.
 
-### 2.2 stream
+### Streaming
 
-`stream` returns an iterator of partial outputs. The partials are the output of the *last* step in the chain:
+`stream` returns an iterator of partial outputs. The partials are the output of the *last* step in the chain.
 
-```python
-chain = prompt | model | parser
+Eight of nine chunks are empty in the run above. The endpoint is a *thinking* model: its reasoning tokens arrive as chunks whose `content` is `""`. If you count or print chunks without filtering, your output looks broken.
 
-for chunk in chain.stream({"topic": "quartz"}):
-    if chunk:
-        print(repr(chunk))
-```
-
-```
-chunk 6: 'Quartz'
-(9 chunks total, 8 of them empty)
-```
-
-Eight of nine chunks are empty. The endpoint I tested against is a *thinking* model: its reasoning tokens arrive as chunks whose `content` is `""`. If you count or print chunks without filtering, your output looks broken.
-
-### 2.3 batch
-
-`batch` takes a list of inputs and returns a list of results in the same order:
-
-```python
-results = chain.batch([{"topic": "quartz"}, {"topic": "mica"}])
-# ['Quartz', 'Quartz']
-```
-
-### 2.4 The async twins
+### The async twins
 
 Every method has an `a` variant with identical semantics: `ainvoke`, `astream`, `abatch`, `atransform`.
 
-```python
-import asyncio
-
-
-async def main() -> None:
-    out = await chain.ainvoke({"topic": "quartz"})
-    chunks = [chunk async for chunk in chain.astream({"topic": "quartz"})]
-    many = await chain.abatch([{"topic": "quartz"}, {"topic": "mica"}])
-
-
-asyncio.run(main())
-```
-
 ---
 
-## 3. Composing runnables
+## 2. Composing runnables
 
-### 3.1 `|` builds a RunnableSequence
+### `|` builds a RunnableSequence
 
-```python
-chain = prompt | model | parser
-print(type(chain).__name__)  # RunnableSequence
-```
+`.pipe()` is the same thing spelled out. Both produce the same type with the same behaviour. `|` is operator sugar for `.pipe()`.
 
-`.pipe()` is the same thing spelled out:
-
-```python
-chain2 = prompt.pipe(model).pipe(parser)
-print(type(chain2).__name__)  # RunnableSequence
-```
-
-Both produce the same type with the same behaviour. `|` is operator sugar for `.pipe()`.
-
-### 3.2 RunnableParallel: one input, many outputs
+### RunnableParallel: one input, many outputs
 
 `RunnableParallel` takes one dict in and gives one dict out. Every branch sees the same input.
 
-```python
-from langchain_core.runnables import RunnableParallel
-from langchain_core.runnables.passthrough import RunnablePick
-
-parallel = RunnableParallel(
-    # a branch can be a plain pass-through, so the original input survives
-    topic=RunnablePick(keys="topic"),
-    fact=fact_prompt | model | StrOutputParser(),
-    poem=poem_prompt | model | StrOutputParser(),
-)
-
-out = parallel.invoke({"topic": "the Sahara desert"})
-```
-
-```
-topic: the Sahara desert
-fact: The Sahara is the largest hot desert in the world.
-poem: The Sahara breathes in golden silence,
-Where dunes keep the footprints of vanished winds.
-```
-
 Note the `RunnablePick` branch. Without it the original `topic` would not survive the fan-out - the parallel step returns only the keys you named.
 
-### 3.3 RunnablePassthrough.assign: add computed fields
+### RunnablePassthrough.assign: add computed fields
 
-`assign` merges new fields into a dict input:
-
-```python
-from langchain_core.runnables import RunnablePassthrough
-
-enrich = RunnablePassthrough.assign(
-    word_count=lambda data: len(data["fact"].split()),
-    source=lambda data: f"synthesised from {data['topic']}",
-)
-
-out = (parallel | enrich).invoke({"topic": "the Sahara desert"})
-```
-
-```
-topic: the Sahara desert
-fact: The Sahara is the largest hot desert in the world.
-poem: Across the Sahara's burning sands,
-The wind writes songs in vanishing hands.
-word_count: 10
-source: synthesised from the Sahara desert
-```
+`assign` merges new fields into a dict input.
 
 `assign` is a **classmethod** and takes keyword arguments only - `RunnablePassthrough.assign({"x": fn})` raises `TypeError`.
 
-### 3.4 RunnablePick: keep one key
-
-```python
-only_poem = parallel | RunnablePick(keys="poem")
-```
-
-```
-Across the Sahara's burning sands,
-The wind writes songs in shifting bands.
-```
+### RunnablePick: keep one key
 
 Gotcha: `RunnablePassthrough.pick` does not exist in langchain-core 1.8.5. It raises `TypeError: Runnable.pick() missing 1 required positional argument: 'keys'`. Use `RunnablePick(keys=...)` or the instance method `runnable.pick(key)`.
 
-### 3.5 RunnableLambda: a function is a Runnable
+### RunnableLambda: a function is a Runnable
+
+This is the step that breaks streaming. [Section 3](#3-where-streaming-stalls---and-how-to-fix-it) is about that.
+
+The script - `runnables/02_composition.py`:
+
+```bash
+uv run python runnables/02_composition.py
+```
 
 ```python
-from langchain_core.runnables import RunnableLambda
+"""Composing Runnables: `|`, `.pipe()`, RunnableParallel, RunnablePassthrough.
 
-shout = RunnableLambda(lambda text: text.upper())
-loud = fact_prompt | model | StrOutputParser() | shout
+    uv run python runnables/02_composition.py
+"""
+
+from __future__ import annotations
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda, RunnableParallel, RunnablePassthrough
+from langchain_core.runnables.passthrough import RunnablePick
+
+from _common import chat_model
+
+
+def main() -> None:
+    model = chat_model()
+    fact_prompt = ChatPromptTemplate.from_template(
+        "State one fact about {topic}. One sentence, no preamble."
+    )
+    poem_prompt = ChatPromptTemplate.from_template(
+        "Write a two-line poem about {topic}."
+    )
+
+    # --- 1. the pipe operator ----------------------------------------------
+    print("== 1. pipe operator ==")
+    fact_chain = fact_prompt | model | StrOutputParser()
+    print("type   ->", type(fact_chain).__name__)
+    print("result ->", fact_chain.invoke({"topic": "the Sahara desert"}))
+
+    # --- 2. .pipe() is the same thing, spelled out --------------------------
+    print("\n== 2. .pipe() ==")
+    fact_chain_2 = fact_prompt.pipe(model).pipe(StrOutputParser())
+    print("same? ->", type(fact_chain_2).__name__)
+    print("result->", fact_chain_2.invoke({"topic": "the Sahara desert"}))
+
+    # --- 3. RunnableParallel: fan out, one input, many outputs -------------
+    print("\n== 3. RunnableParallel (fan-out) ==")
+    parallel = RunnableParallel(
+        # a branch can be a plain pass-through, so the original input survives
+        topic=RunnablePick(keys="topic"),
+        fact=fact_prompt | model | StrOutputParser(),
+        poem=poem_prompt | model | StrOutputParser(),
+    )
+    out = parallel.invoke({"topic": "the Sahara desert"})
+    for key, value in out.items():
+        print(f"  {key}: {value}")
+
+    # --- 4. RunnablePassthrough.assign: add a computed field ---------------
+    print("\n== 4. RunnablePassthrough.assign ==")
+    enrich = RunnablePassthrough.assign(
+        word_count=lambda data: len(data["fact"].split()),
+        source=lambda data: f"synthesised from {data['topic']}",
+    )
+    pipeline = parallel | enrich
+    out = pipeline.invoke({"topic": "the Sahara desert"})
+    for key, value in out.items():
+        print(f"  {key}: {value}")
+
+    # --- 5. RunnablePick: keep only one key --------------------------------
+    print("\n== 5. RunnablePick ==")
+    only_poem = parallel | RunnablePick(keys="poem")
+    print("  ", only_poem.invoke({"topic": "the Sahara desert"}))
+
+    # --- 6. a Runnable is just a function -----------------------------------
+    print("\n== 6. RunnableLambda ==")
+    shout = RunnableLambda(lambda text: text.upper())
+    loud_chain = fact_prompt | model | StrOutputParser() | shout
+    print("  ", loud_chain.invoke({"topic": "the Sahara desert"}))
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ```
-THE SAHARA IS THE LARGEST HOT DESERT IN THE WORLD.
-```
+== 1. pipe operator ==
+type   -> RunnableSequence
+result -> The Sahara is the largest hot desert in the world.
 
-This is the step that breaks streaming. Section 4 is about that.
+== 2. .pipe() ==
+same? -> RunnableSequence
+result-> The Sahara is the largest hot desert in the world.
+
+== 3. RunnableParallel (fan-out) ==
+  topic: the Sahara desert
+  fact: The Sahara is the largest hot desert in the world.
+  poem: Under the Sahara’s golden tide, the dunes breathe slow and wide.  
+Above the silence, ancient stars still wander, night after night.
+
+== 4. RunnablePassthrough.assign ==
+  topic: the Sahara desert
+  fact: The Sahara is the largest hot desert in the world.
+  poem: Under the Sahara’s burning gold,  
+The wind sings songs of dunes untold.
+  word_count: 10
+  source: synthesised from the Sahara desert
+
+== 5. RunnablePick ==
+   Under the Sahara’s burning sky,  
+Dunes keep the silence of centuries.
+
+== 6. RunnableLambda ==
+   THE SAHARA IS THE LARGEST HOT DESERT IN THE WORLD.
+```
 
 ---
 
-## 4. Where streaming stalls - and how to fix it
+## 3. Where streaming stalls - and how to fix it
 
 This is the part that surprised me, so it gets the most space.
 
-The rule is in `langchain_core/runnables/base.py`, in `RunnableSequence._transform` (`base.py:3797`):
+The rule is in `langchain_core/runnables/base.py`, in `RunnableSequence._transform`:
 
-```python
-# transform the input stream of each step with the next
-# steps that don't natively support transforming an input stream will
-# buffer input in memory until all available, and then start emitting output
+```
+    "steps that don't natively support transforming an input stream will
+     buffer input in memory until all available, and then start emitting output"
 ```
 
 `RunnableLambda` has no real `transform`. It consumes the entire input before emitting anything.
 
-### 4.1 The measurement
+The script - `runnables/03_streaming.py`:
 
-Same prompt, same script, same run - only the chain changes:
+```bash
+uv run python runnables/03_streaming.py
+```
 
 ```python
+"""Streaming: how partial output flows, and where it gets stuck.
+
+The rule (from langchain_core/runnables/base.py, RunnableSequence._transform):
+
+    "steps that don't natively support transforming an input stream will
+     buffer input in memory until all available, and then start emitting output"
+
+`RunnableLambda` has no `transform`, so it always buffers.
+
+    uv run python runnables/03_streaming.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
-plain = prompt | model | StrOutputParser()
-blocking = prompt | model | RunnableLambda(lambda m: m.content.upper()) | StrOutputParser()
-harmless = prompt | RunnableLambda(lambda v: v) | model | StrOutputParser()
+from _common import chat_model, show, timed
+
+
+def main() -> None:
+    model = chat_model()
+    prompt = ChatPromptTemplate.from_template("Write a short paragraph about {topic}.")
+
+    # --- 1. a plain chain streams token by token ----------------------------
+    print("== 1. a plain chain streams token by token ==")
+    chain = prompt | model | StrOutputParser()
+    show("plain", timed(chain.stream({"topic": "the water cycle"})))
+
+    # --- 2. a lambda AFTER the model buffers the whole answer ---------------
+    print("\n== 2. a lambda AFTER the model buffers the whole answer ==")
+    # The lambda has no transform, so LangChain collects every model chunk
+    # before calling it. The user sees nothing until generation is finished.
+    shout = RunnableLambda(lambda message: message.content.upper())
+    blocking = prompt | model | shout | StrOutputParser()
+    show("blocking", timed(blocking.stream({"topic": "the water cycle"})))
+
+    # --- 3. a lambda BEFORE the model is harmless ---------------------------
+    print("\n== 3. a lambda BEFORE the model is harmless ==")
+    # The lambda only touches the prompt, which is a single value anyway.
+    pass_through = RunnableLambda(lambda value: value)
+    harmless = prompt | pass_through | model | StrOutputParser()
+    show("harmless", timed(harmless.stream({"topic": "the water cycle"})))
+
+    # --- 4. astream ---------------------------------------------------------
+    print("\n== 4. astream ==")
+
+    async def run_async() -> None:
+        start = time.time()
+        chunks = [
+            (time.time() - start, chunk)
+            async for chunk in chain.astream({"topic": "the water cycle"})
+        ]
+        show("async", chunks)
+
+    asyncio.run(run_async())
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-| Chain | Chunks | First content at | Last at |
-| --- | --- | --- | --- |
-| `prompt \| model \| parser` | 45 | 0.85s | 1.41s |
-| `prompt \| model \| lambda \| parser` | **1** | 1.23s | 1.23s |
-| `prompt \| lambda \| model \| parser` | 39 | 0.68s | 1.31s |
+```
+== 1. a plain chain streams token by token ==
+  [ 5.60s] 'The water cyc'
+  [ 5.60s] 'le is the conti'
+  [ 5.60s] 'nuous mov'
+  [ 5.60s] 'ement of water th'
+  [ 5.60s] 'rough Earth’s atmos'
+  ... 21 more chunks ...
+  plain: 40 chunks (14 empty), first content at 5.60s, last at 5.61s
 
-The middle row is the one that matters. A lambda placed *after* the model collapses a 45-chunk stream into a single chunk: the user sees nothing at all until generation has finished. The whole answer arrives as one blob, and then the "streaming" UI prints it in a single frame.
+== 2. a lambda AFTER the model buffers the whole answer ==
+  [ 1.93s] 'THE WATER CYCLE IS THE CONTINUOUS MOVEMENT OF WATER THROUGH EARTH’S ATMOSPHERE, LAND, AND OCEANS. WATER EVAPORATES FROM OCEANS AND LAKES, CONDENSES INTO CLOUDS, FALLS AS RAIN OR SNOW, AND FLOWS OVER THE GROUND OR COLLECTS IN BODIES OF WATER. THIS PROCESS HELPS DISTRIBUTE FRESH WATER AROUND THE PLANET AND SUPPORTS LIFE, WEATHER, AND ECOSYSTEMS.'
+  blocking: 1 chunks (0 empty), first content at 1.93s, last at 1.93s
 
-The bottom row is the surprise: a lambda placed *before* the model is harmless. It only touches the prompt, which is a single value anyway, so there is nothing to stream - buffering one value costs nothing.
+== 3. a lambda BEFORE the model is harmless ==
+  [ 1.38s] 'The water cyc'
+  [ 1.63s] 'le is the conti'
+  [ 1.63s] 'nuous mov'
+  [ 1.63s] 'ement of water th'
+  [ 1.63s] 'rough Earth’s atmos'
+  ... 15 more chunks ...
+  harmless: 41 chunks (21 empty), first content at 1.38s, last at 2.15s
 
-### 4.2 The fix: implement `transform`
-
-Subclass `Runnable` and give it a `transform` method, and the stream survives:
-
-```python
-from collections.abc import Iterator
-from typing import Any
-
-from langchain_core.runnables import Runnable, RunnableConfig
-
-
-class UppercaseWords(Runnable[str, str]):
-    """A Runnable that upper-cases each word as it streams by."""
-
-    def invoke(self, input: str, config: RunnableConfig | None = None, **kwargs: Any) -> str:
-        return " ".join(word.upper() for word in input.split())
-
-    def transform(
-        self,
-        input: Iterator[str],
-        config: RunnableConfig | None = None,
-        **kwargs: Any,
-    ) -> Iterator[str]:
-        for chunk in input:
-            for word in chunk.split():
-                yield word.upper() + " "
+== 4. astream ==
+  [ 1.48s] 'The water cyc'
+  [ 1.48s] 'le is the conti'
+  [ 1.48s] 'nuous mov'
+  [ 1.48s] 'ement of water th'
+  [ 1.48s] 'rough the enviro'
+  ... 19 more chunks ...
+  async: 35 chunks (11 empty), first content at 1.48s, last at 2.12s
 ```
 
-Back-to-back in the same script, same prompt:
+### The measurement
 
-| Step | Chunks | First content at |
-| --- | --- | --- |
-| `... \| RunnableLambda(lambda text: text.upper())` | **1** | 1.47s |
-| `... \| UppercaseWords()` | **62** | 1.05s |
+Same prompt, same script, same run - only the chain changes. The run above is the measurement: the plain chain streams chunk by chunk, and the chain with a lambda after the model buffers the whole answer.
 
-One chunk versus 62, and the first text arrives sooner - because with a real `transform` the pipeline never has to wait for the whole answer before it can start emitting.
+A lambda placed *after* the model collapses the stream into a single chunk: the user sees nothing at all until generation has finished. The whole answer arrives as one blob, and then the "streaming" UI prints it in a single frame.
 
-The custom Runnable is a Runnable like any other:
+The surprise is the other case: a lambda placed *before* the model is harmless. It only touches the prompt, which is a single value anyway, so there is nothing to stream - buffering one value costs nothing.
 
-```
-invoke -> HELLO THERE
-batch  -> ['A B', 'C D']
-```
+### The fix: implement `transform`
 
-### 4.3 The general rule
+Subclass `Runnable` and give it a `transform` method, and the stream survives. That is [section 9](#9-writing-your-own-runnable).
+
+### The general rule
 
 If a step sits between the model and the user, it must implement `transform` or it will swallow the stream. `RunnableLambda` does not; a `Runnable` subclass that does, does. If you are writing your own step and the user should see tokens as they arrive, `transform` is not optional.
 
 ---
 
-## 5. Batch and concurrency
+## 4. Batch and concurrency
 
-`batch` runs its inputs **concurrently by default**, and returns results in input order:
+`batch` runs its inputs **concurrently by default**, and returns results in input order.
+
+The script - `runnables/04_batch.py`:
+
+```bash
+uv run python runnables/04_batch.py
+```
 
 ```python
-inputs = [{"colour": c} for c in ["red", "yellow", "green", "orange"]]
+"""Batch: many inputs, one call — and how concurrency is controlled.
 
-start = time.time()
-results = chain.batch(inputs)
-print(f"took {time.time() - start:.2f}s")
+    uv run python runnables/04_batch.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+
+from _common import chat_model
+
+
+def main() -> None:
+    model = chat_model()
+    prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
+    chain = prompt | model | StrOutputParser()
+
+    inputs = [{"colour": colour} for colour in ["red", "yellow", "green", "orange"]]
+
+    # --- 1. batch (results in input order) ---------------------------------
+    print("== 1. batch (results in input order) ==")
+    start = time.time()
+    results = chain.batch(inputs)
+    print(f"  took {time.time() - start:.2f}s")
+    for src, res in zip(inputs, results):
+        print(f"  {src['colour']:8} -> {res}")
+
+    # --- 2. batch_as_completed (results as they finish) --------------------
+    print("\n== 2. batch_as_completed (results as they finish) ==")
+    start = time.time()
+    for index, result in chain.batch_as_completed(inputs):
+        print(f"  [{time.time() - start:5.2f}s] input #{index} -> {result}")
+
+    # --- 3. limiting concurrency with config -------------------------------
+    print("\n== 3. limiting concurrency with config ==")
+    # max_concurrency caps how many inputs are in flight at once.
+    start = time.time()
+    slow = chain.batch(inputs, config={"max_concurrency": 1})
+    print(f"  max_concurrency=1 took {time.time() - start:.2f}s")
+    print("  ", slow)
+
+    # --- 4. async batch -----------------------------------------------------
+    print("\n== 4. async batch ==")
+
+    async def run_async() -> None:
+        start = time.time()
+        many = await chain.abatch(inputs)
+        print(f"  abatch took {time.time() - start:.2f}s")
+        for src, res in zip(inputs, many):
+            print(f"  {src['colour']:8} -> {res}")
+
+    asyncio.run(run_async())
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ```
-took 2.58s
-red      -> Strawberry
-yellow   -> Banana
-green    -> Green apple
-orange   -> Orange
-```
+== 1. batch (results in input order) ==
+  took 16.11s
+  red      -> Apple
+  yellow   -> Banana
+  green    -> Apple
+  orange   -> Orange
 
-`batch_as_completed` yields `(index, result)` pairs in **completion** order instead:
+== 2. batch_as_completed (results as they finish) ==
+  [ 4.35s] input #0 -> Apple
+  [ 4.55s] input #1 -> Banana
+  [ 4.74s] input #3 -> Orange
+  [29.65s] input #2 -> Green apple
 
-```
-[ 0.62s] input #0 -> Apple
-[ 0.78s] input #2 -> Lime
-[ 0.78s] input #1 -> Banana
-[ 2.35s] input #3 -> Orange
-```
+== 3. limiting concurrency with config ==
+  max_concurrency=1 took 9.54s
+   ['Apple', 'Banana', 'Lime', 'Orange']
 
-Note that input #0 finished first, but the results are still tagged with their original index - so completion order and identity do not get confused. If one input is slow, it does not hold up the others.
+== 4. async batch ==
+  abatch took 3.03s
+  red      -> Strawberry
+  yellow   -> Banana
+  green    -> Lime
+  orange   -> Orange
+```
 
 ### Capping concurrency
 
-`max_concurrency` in the config caps how many inputs are in flight at once:
+`max_concurrency` in the config caps how many inputs are in flight at once.
 
-```python
-slow = chain.batch(inputs, config={"max_concurrency": 1})
-```
+That is roughly the speedup you would expect from four requests in flight rather than one at a time.
 
-```
-max_concurrency=1 took 5.12s
-['Apple', 'Banana', 'Lime', 'Orange']
-```
-
-2.58s concurrent versus 5.12s serial for four inputs. That is roughly the speedup you would expect from four requests in flight rather than one at a time.
-
-`abatch` is the async equivalent, with the same semantics:
-
-```
-abatch took 2.65s
-```
+`abatch` is the async equivalent, with the same semantics.
 
 ---
 
-## 6. RunnableConfig: tags, metadata and limits
+## 5. RunnableConfig: tags, metadata and limits
 
 `RunnableConfig` is the channel that carries per-call settings down a chain.
 
-### 6.1 A step can read the config
+### A step can read the config
 
-A `RunnableLambda` can ask for the config as a second argument:
+A `RunnableLambda` can ask for the config as a second argument.
+
+The script - `runnables/05_config.py`:
+
+```bash
+uv run python runnables/05_config.py
+```
 
 ```python
+"""RunnableConfig: the channel for tags, metadata, callbacks and concurrency.
+
+    uv run python runnables/05_config.py
+"""
+
+from __future__ import annotations
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 
-
-def inspect_config(text: str, config: RunnableConfig) -> dict:
-    return {
-        "text": text,
-        "tags": config.get("tags"),
-        "metadata": config.get("metadata"),
-        "max_concurrency": config.get("max_concurrency"),
-    }
+from _common import chat_model
 
 
-probe = RunnableLambda(inspect_config)
+def main() -> None:
+    model = chat_model()
+    prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
+
+    # A RunnableLambda can ask for the config as a second argument.
+    def inspect_config(text: str, config: RunnableConfig) -> dict:
+        return {
+            "text": text,
+            "tags": config.get("tags"),
+            "metadata": config.get("metadata"),
+            "max_concurrency": config.get("max_concurrency"),
+        }
+
+    probe = RunnableLambda(inspect_config)
+
+    # --- 1. config passed at invoke time -----------------------------------
+    print("== 1. config passed at invoke time ==")
+    out = probe.invoke(
+        "hello",
+        config={"tags": ["demo"], "metadata": {"user": "smrati"}, "max_concurrency": 4},
+    )
+    print("  ", out)
+
+    # --- 2. with_config bakes in defaults ----------------------------------
+    print("\n== 2. with_config bakes in defaults ==")
+    tagged = probe.with_config({"tags": ["prod"], "metadata": {"version": "v1"}})
+    print("  ", tagged.invoke("hello"))
+    print("  (invoke-time config still merges on top)")
+    print("  ", tagged.invoke("hello", config={"tags": ["override"]}))
+
+    # --- 3. config flows down the chain ------------------------------------
+    print("\n== 3. config flows down the chain ==")
+    chain = prompt | model | StrOutputParser()
+    result = chain.invoke(
+        {"colour": "red"},
+        config={"tags": ["fruits"], "metadata": {"experiment": 1}},
+    )
+    print("  ", result)
+    print("  (tags and metadata are what LangSmith traces group by)")
+
+    # --- 4. concurrency lives in the config too ----------------------------
+    print("\n== 4. concurrency lives in the config too ==")
+    print("   config={'max_concurrency': 1} — see 04_batch.py")
+
+    # --- 5. run_name is for the tracer, not for the step --------------------
+    print("\n== 5. run_name is for the tracer, not for the step ==")
+    # It is consumed when the run's callbacks are set up, so a child step
+    # never sees it in its config.
+    print("  ", probe.invoke("hello", config={"run_name": "my-run"}))
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-Pass it at invoke time:
+```
+== 1. config passed at invoke time ==
+   {'text': 'hello', 'tags': ['demo'], 'metadata': {'user': 'smrati'}, 'max_concurrency': 4}
 
-```python
-out = probe.invoke(
-    "hello",
-    config={"tags": ["demo"], "metadata": {"user": "alice"}, "max_concurrency": 4},
-)
+== 2. with_config bakes in defaults ==
+   {'text': 'hello', 'tags': ['prod'], 'metadata': {'version': 'v1'}, 'max_concurrency': None}
+  (invoke-time config still merges on top)
+   {'text': 'hello', 'tags': ['override', 'prod'], 'metadata': {'version': 'v1'}, 'max_concurrency': None}
+
+== 3. config flows down the chain ==
+   Apple
+  (tags and metadata are what LangSmith traces group by)
+
+== 4. concurrency lives in the config too ==
+   config={'max_concurrency': 1} — see 04_batch.py
+
+== 5. run_name is for the tracer, not for the step ==
+   {'text': 'hello', 'tags': [], 'metadata': {}, 'max_concurrency': None}
 ```
 
-```
-{'text': 'hello', 'tags': ['demo'], 'metadata': {'user': 'alice'}, 'max_concurrency': 4}
-```
+### `with_config` bakes in defaults
 
-### 6.2 with_config bakes in defaults
+An invoke-time config merges on top of the baked-in one - and `tags` are **concatenated**, not replaced. `tags` merge, `metadata` merges key-by-key, scalar values are overridden.
 
-```python
-tagged = probe.with_config({"tags": ["prod"], "metadata": {"version": "v1"}})
-tagged.invoke("hello")
-# {'text': 'hello', 'tags': ['prod'], 'metadata': {'version': 'v1'}, 'max_concurrency': None}
-```
-
-An invoke-time config merges on top of the baked-in one - and `tags` are **concatenated**, not replaced:
-
-```python
-tagged.invoke("hello", config={"tags": ["override"]})
-# {'text': 'hello', 'tags': ['override', 'prod'], 'metadata': {'version': 'v1'}, 'max_concurrency': None}
-```
-
-`tags` merge, `metadata` merges key-by-key, scalar values are overridden.
-
-### 6.3 Config flows down the chain
-
-```python
-chain.invoke({"colour": "red"}, config={"tags": ["fruits"], "metadata": {"experiment": 1}})
-```
+### Config flows down the chain
 
 Tags and metadata are what LangSmith traces group by - that is their main purpose. They are free to add and worth adding, because they are what make a trace readable later.
 
-### 6.4 `run_name` never reaches the child step
+### `run_name` never reaches the child step
 
-```python
-probe.invoke("hello", config={"run_name": "my-run"})
-# {'text': 'hello', 'tags': [], 'metadata': {}, 'max_concurrency': None}
-```
-
-The `run_name` is gone. `patch_config` deletes it (`langchain_core/runnables/config.py:380-387`):
-
-```python
-if callbacks is not None:
-    # If we're replacing callbacks, we need to unset run_name
-    # As that should apply only to the same run as the original callbacks
-    config["callbacks"] = callbacks
-    if "run_name" in config:
-        del config["run_name"]
-    if "run_id" in config:
-        del config["run_id"]
-```
+The `run_name` is gone. `patch_config` deletes it (`langchain_core/runnables/config.py:380-387`).
 
 A `run_name` belongs to the run it was set on. The moment a chain steps into a child, the child gets its own callback manager, the parent's `run_name` is dropped, and the child never sees it. It names the trace run - it is not a field a downstream step can read.
 
 ---
 
-## 7. Retries and fallbacks
+## 6. Retries and fallbacks
 
 Two decorators, and they compose.
 
-### 7.1 with_retry
+### with_retry
 
-```python
-attempts = {"n": 0}
+`retry_if_exception_type` is what keeps a retry from firing on an error that will never go away - a 401 will not fix itself.
 
+### with_fallbacks
 
-def flaky(_: str) -> str:
-    attempts["n"] += 1
-    if attempts["n"] < 3:
-        raise RuntimeError(f"boom (attempt {attempts['n']})")
-    return f"succeeded on attempt {attempts['n']}"
-
-
-resilient = RunnableLambda(flaky).with_retry(
-    stop_after_attempt=5,
-    retry_if_exception_type=(RuntimeError,),
-)
-print(resilient.invoke("go"))
-```
-
-```
-succeeded on attempt 3
-attempts: 3
-```
-
-Two attempts failed, the third worked. `retry_if_exception_type` is what keeps a retry from firing on an error that will never go away - a 401 will not fix itself.
-
-### 7.2 with_fallbacks
-
-```python
-def always_fails(_: str) -> str:
-    raise RuntimeError("the primary is down")
-
-
-primary = RunnableLambda(always_fails)
-backup = RunnableLambda(lambda _: "served by the backup")
-
-print(primary.with_fallbacks([backup]).invoke("go"))
-```
-
-```
-served by the backup
-```
-
-### 7.3 Both, on a real chain
-
-```python
-def explode(text: str) -> str:
-    raise RuntimeError("model call blew up")
-
-
-chain = prompt | RunnableLambda(explode) | model | StrOutputParser()
-
-broken = chain.with_retry(
-    stop_after_attempt=2,
-    retry_if_exception_type=(RuntimeError,),
-)
-with_backup = broken.with_fallbacks(
-    [prompt | model | StrOutputParser()],
-    exceptions_to_handle=(RuntimeError,),
-)
-print(with_backup.invoke({"colour": "red"}))
-```
-
-```
-Apple
-```
+### Both, on a real chain
 
 The chain retries, fails again, and the fallback chain - the same chain without the exploding step - serves the request.
 
----
+The script - `runnables/06_resilience.py`:
 
-## 8. Conditional routing with RunnableBranch
-
-`RunnableBranch` takes `(condition, runnable)` pairs and a default:
+```bash
+uv run python runnables/06_resilience.py
+```
 
 ```python
-from langchain_core.runnables import RunnableBranch
+"""Resilience: with_retry and with_fallbacks.
 
-branch = RunnableBranch(
-    (lambda value: isinstance(value, str), RunnableLambda(lambda value: value.upper())),
-    (lambda value: isinstance(value, int), RunnableLambda(lambda value: value + 1)),
-    RunnableLambda(lambda value: "goodbye"),   # the default
-)
+    uv run python runnables/06_resilience.py
+"""
+
+from __future__ import annotations
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda
+
+from _common import chat_model
+
+
+def main() -> None:
+    model = chat_model()
+    prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
+
+    # --- 1. retry on failure -----------------------------------------------
+    print("== 1. with_retry ==")
+    attempts = {"n": 0}
+
+    def flaky(_: str) -> str:
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            raise RuntimeError(f"boom (attempt {attempts['n']})")
+        return f"succeeded on attempt {attempts['n']}"
+
+    resilient = RunnableLambda(flaky).with_retry(
+        stop_after_attempt=5,
+        retry_if_exception_type=(RuntimeError,),
+    )
+    print("  ", resilient.invoke("go"))
+    print("   attempts:", attempts["n"])
+
+    # --- 2. fall back to a different runnable ------------------------------
+    print("\n== 2. with_fallbacks ==")
+
+    def always_fails(_: str) -> str:
+        raise RuntimeError("the primary is down")
+
+    primary = RunnableLambda(always_fails)
+    backup = RunnableLambda(lambda _: "served by the backup")
+
+    print("  ", primary.with_fallbacks([backup]).invoke("go"))
+
+    # --- 3. both together, on a real chain ---------------------------------
+    print("\n== 3. retry + fallback on a real chain ==")
+
+    def explode(text: str) -> str:
+        raise RuntimeError("model call blew up")
+
+    chain = prompt | RunnableLambda(explode) | model | StrOutputParser()
+
+    broken = chain.with_retry(stop_after_attempt=2, retry_if_exception_type=(RuntimeError,))
+    with_backup = broken.with_fallbacks(
+        [prompt | model | StrOutputParser()],
+        exceptions_to_handle=(RuntimeError,),
+    )
+    print("  ", with_backup.invoke({"colour": "red"}))
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ```
-'hello' -> HELLO
-41      -> 42
-None    -> goodbye
+== 1. with_retry ==
+   succeeded on attempt 3
+   attempts: 3
+
+== 2. with_fallbacks ==
+   served by the backup
+
+== 3. retry + fallback on a real chain ==
+   Apple
 ```
+
+---
+
+## 7. Conditional routing with RunnableBranch
+
+`RunnableBranch` takes `(condition, runnable)` pairs and a default.
 
 ### Branching on a model decision
 
-The condition can itself be a chain:
-
-```python
-classifier = (
-    ChatPromptTemplate.from_template(
-        "Answer with exactly one word, 'math' or 'trivia'. Question: {question}"
-    )
-    | model
-    | StrOutputParser()
-)
-
-
-def is_math(question: str) -> bool:
-    return classifier.invoke({"question": question}).strip().lower().startswith("math")
-
-
-router = RunnableBranch(
-    (is_math, math_prompt | model | StrOutputParser()),
-    trivia_prompt | model | StrOutputParser(),
-)
-```
-
-```
-12 × 12 = **144**.
-William Shakespeare wrote *Hamlet*.
-```
-
-The classification runs as a separate model call, then the chosen branch runs. That is two model calls per request - fine for a router, but worth knowing when you count cost.
+The condition can itself be a chain. The classification runs as a separate model call, then the chosen branch runs. That is two model calls per request - fine for a router, but worth knowing when you count cost.
 
 ### A branch inside a chain
 
-```python
-chain = fruit_prompt | model | StrOutputParser() | branch
-```
-
-```
-GREEN APPLE
-```
-
 The branch is just another step, so it can sit anywhere in a chain.
+
+The script - `runnables/07_branch.py`:
+
+```bash
+uv run python runnables/07_branch.py
+```
+
+```python
+"""RunnableBranch: pick a branch based on the input.
+
+    uv run python runnables/07_branch.py
+"""
+
+from __future__ import annotations
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableBranch, RunnableLambda
+
+from _common import chat_model
+
+
+def main() -> None:
+    model = chat_model()
+
+    # --- 1. branch on the shape of the input --------------------------------
+    print("== 1. branch by type ==")
+    branch = RunnableBranch(
+        (lambda value: isinstance(value, str), RunnableLambda(lambda value: value.upper())),
+        (lambda value: isinstance(value, int), RunnableLambda(lambda value: value + 1)),
+        RunnableLambda(lambda value: "goodbye"),
+    )
+    print("  'hello' ->", branch.invoke("hello"))
+    print("  41      ->", branch.invoke(41))
+    print("  None    ->", branch.invoke(None))
+
+    # --- 2. branch on a model decision -------------------------------------
+    print("\n== 2. branch on a model decision ==")
+    classifier = (
+        ChatPromptTemplate.from_template(
+            "Answer with exactly one word, 'math' or 'trivia'. Question: {question}"
+        )
+        | model
+        | StrOutputParser()
+    )
+    math_prompt = ChatPromptTemplate.from_template("Answer this maths question: {question}")
+    trivia_prompt = ChatPromptTemplate.from_template("Answer this trivia question: {question}")
+
+    def is_math(question: str) -> bool:
+        return classifier.invoke({"question": question}).strip().lower().startswith("math")
+
+    router = RunnableBranch(
+        (is_math, math_prompt | model | StrOutputParser()),
+        trivia_prompt | model | StrOutputParser(),
+    )
+    print("  ", router.invoke("What is 12 times 12?"))
+    print("  ", router.invoke("Who wrote Hamlet?"))
+
+    # --- 3. branch as a step inside a bigger chain -------------------------
+    print("\n== 3. branch inside a chain ==")
+    fruit_prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
+    chain = fruit_prompt | model | StrOutputParser() | branch
+    print("  ", chain.invoke({"colour": "green"}))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+```
+== 1. branch by type ==
+  'hello' -> HELLO
+  41      -> 42
+  None    -> goodbye
+
+== 2. branch on a model decision ==
+   12 × 12 = **144**.
+   William Shakespeare wrote *Hamlet*.
+
+== 3. branch inside a chain ==
+   LIME
+```
 
 ---
 
-## 9. Seeing a chain as a graph
+## 8. Seeing a chain as a graph
 
 Every Runnable can render itself as a graph - useful when you inherit a chain and need to understand its shape.
 
+The script - `runnables/08_graph.py`:
+
+```bash
+uv run python runnables/08_graph.py
+```
+
 ```python
-graph = chain.get_graph()
-for node_id, node in graph.nodes.items():
-    print(f"{node_id:<28} {node.name}")
+"""Seeing a chain as a graph.
+
+Every Runnable can render itself as a graph — handy for debugging a chain you
+inherited, or for putting a picture in a README.
+
+    uv run python runnables/08_graph.py
+"""
+
+from __future__ import annotations
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableParallel
+
+from _common import chat_model
+
+
+def main() -> None:
+    model = chat_model()
+    prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
+
+    chain = prompt | model | StrOutputParser()
+
+    # --- 1. the nodes of a chain -------------------------------------------
+    print("== 1. the nodes of a chain ==")
+    graph = chain.get_graph()
+    for node_id, node in graph.nodes.items():
+        print(f"  {node_id:<28} {node.name}")
+
+    # --- 2. mermaid source --------------------------------------------------
+    print("\n== 2. mermaid source ==")
+    print(graph.draw_mermaid())
+
+    # --- 3. a parallel chain ------------------------------------------------
+    print("\n== 3. a parallel chain ==")
+    parallel = RunnableParallel(
+        short=prompt | model | StrOutputParser(),
+        longer=prompt | model | StrOutputParser(),
+    )
+    print(parallel.get_graph().draw_mermaid())
+
+    # --- 4. input/output schema of a chain ---------------------------------
+    print("\n== 4. input/output schema of a chain ==")
+    print("  input :", chain.get_input_schema().model_json_schema())
+    print("  output:", chain.get_output_schema().model_json_schema())
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ```
-fc7261d382e440cfb2c102720089aa53 PromptInput
-a6720ceff6aa486aa7c03c5021a70c57 ChatPromptTemplate
-a0c49f0137a2408e9ccec82ca8513c47 ChatOpenAI
-2f8356673741428591c73e8a78163087 StrOutputParser
-2f65b6f474b740ecb0b75cbb969b70e7 StrOutputParserOutput
-```
+== 1. the nodes of a chain ==
+  c882798e29784e1780612c92d7b8e09d PromptInput
+  5faaea3222664323baa22eb4d7e86da1 ChatPromptTemplate
+  9983aec9a52948b898459d932634beb2 ChatOpenAI
+  61d985a36e634c35832d14a816e11b02 StrOutputParser
+  49bda2a3bf15432abf0f94c3debfad93 StrOutputParserOutput
 
-`graph.draw_mermaid()` gives you a diagram. This is the verbatim output for `prompt | model | StrOutputParser()`:
-
-```mermaid
+== 2. mermaid source ==
+---
+config:
+  flowchart:
+    curve: linear
+---
 graph TD;
 	PromptInput([PromptInput]):::first
 	ChatPromptTemplate(ChatPromptTemplate)
@@ -699,14 +999,17 @@ graph TD;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc
-```
 
-For a parallel chain the graph makes the fan-out explicit - two independent branches leaving the same input node and converging on one output node:
 
-```mermaid
+== 3. a parallel chain ==
+---
+config:
+  flowchart:
+    curve: linear
+---
 graph TD;
-	ParallelInput([Parallel Input]):::first
-	ParallelOutput([Parallel Output]):::last
+	Parallel\3cshort\2clonger\3eInput([Parallel<short,longer>Input]):::first
+	Parallel\3cshort\2clonger\3eOutput([Parallel<short,longer>Output]):::last
 	ChatPromptTemplate_1(ChatPromptTemplate)
 	ChatOpenAI_1(ChatOpenAI)
 	StrOutputParser_1(StrOutputParser)
@@ -715,30 +1018,123 @@ graph TD;
 	StrOutputParser_2(StrOutputParser)
 	ChatPromptTemplate_1 --> ChatOpenAI_1;
 	ChatOpenAI_1 --> StrOutputParser_1;
-	ParallelInput --> ChatPromptTemplate_1;
-	StrOutputParser_1 --> ParallelOutput;
+	Parallel\3cshort\2clonger\3eInput --> ChatPromptTemplate_1;
+	StrOutputParser_1 --> Parallel\3cshort\2clonger\3eOutput;
 	ChatPromptTemplate_2 --> ChatOpenAI_2;
 	ChatOpenAI_2 --> StrOutputParser_2;
-	ParallelInput --> ChatPromptTemplate_2;
-	StrOutputParser_2 --> ParallelOutput;
+	Parallel\3cshort\2clonger\3eInput --> ChatPromptTemplate_2;
+	StrOutputParser_2 --> Parallel\3cshort\2clonger\3eOutput;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc
+
+
+== 4. input/output schema of a chain ==
+  input : {'properties': {'colour': {'title': 'Colour', 'type': 'string'}}, 'required': ['colour'], 'title': 'PromptInput', 'type': 'object'}
+  output: {'title': 'StrOutputParserOutput', 'type': 'string'}
 ```
+
+`graph.draw_mermaid()` gives you a diagram.
 
 ### The schemas
 
-```python
-print(chain.get_input_schema().model_json_schema())
-print(chain.get_output_schema().model_json_schema())
-```
-
-```
-input : {'properties': {'colour': {'title': 'Colour', 'type': 'string'}}, 'required': ['colour'], 'title': 'PromptInput', 'type': 'object'}
-output: {'title': 'StrOutputParserOutput', 'type': 'string'}
-```
-
 The input schema is derived from the prompt's template variables. The output schema is derived from the last step. For a chain, this is a cheap way to check that the thing you are calling actually accepts the keys you think it does.
+
+---
+
+## 9. Writing your own Runnable
+
+`RunnableLambda` has no `transform` method, so a chain that contains one stops streaming at that point. Subclass `Runnable` and implement `transform` to keep the stream alive.
+
+The script - `runnables/09_custom_runnable.py`:
+
+```bash
+uv run python runnables/09_custom_runnable.py
+```
+
+```python
+"""Writing your own Runnable — and making it stream.
+
+`RunnableLambda` has no `transform` method, so a chain that contains one stops
+streaming at that point. Subclass `Runnable` and implement `transform` to keep
+the stream alive.
+
+    uv run python runnables/09_custom_runnable.py
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
+
+from _common import chat_model, show, timed
+
+
+class UppercaseWords(Runnable[str, str]):
+    """A Runnable that upper-cases each word *as it streams by*."""
+
+    def invoke(self, input: str, config: RunnableConfig | None = None, **kwargs: Any) -> str:
+        return " ".join(word.upper() for word in input.split())
+
+    def transform(
+        self,
+        input: Iterator[str],
+        config: RunnableConfig | None = None,
+        **kwargs: Any,
+    ) -> Iterator[str]:
+        for chunk in input:
+            for word in chunk.split():
+                yield word.upper() + " "
+
+
+def main() -> None:
+    model = chat_model()
+    prompt = ChatPromptTemplate.from_template("Write a short paragraph about {topic}.")
+
+    # --- 1. RunnableLambda blocks the stream -------------------------------
+    print("== 1. RunnableLambda blocks the stream ==")
+    with_lambda = prompt | model | StrOutputParser() | RunnableLambda(lambda text: text.upper())
+    show("lambda", timed(with_lambda.stream({"topic": "the water cycle"})))
+
+    # --- 2. a custom Runnable with transform keeps it streaming ------------
+    print("\n== 2. a custom Runnable with transform keeps it streaming ==")
+    with_custom = prompt | model | StrOutputParser() | UppercaseWords()
+    show("custom", timed(with_custom.stream({"topic": "the water cycle"})))
+
+    # --- 3. it still behaves like any other Runnable -----------------------
+    print("\n== 3. it still behaves like any other Runnable ==")
+    print("  invoke ->", UppercaseWords().invoke("hello there"))
+    print("  batch  ->", UppercaseWords().batch(["a b", "c d"]))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+```
+== 1. RunnableLambda blocks the stream ==
+  [ 1.84s] 'THE WATER CYCLE IS THE CONTINUOUS MOVEMENT OF WATER THROUGH EARTH’S ATMOSPHERE, LAND, AND OCEANS. WATER EVAPORATES FROM OCEANS, LAKES, AND RIVERS, FORMS CLOUDS, AND FALLS BACK AS RAIN OR SNOW. SOME WATER FLOWS OVER THE LAND INTO RIVERS AND EVENTUALLY RETURNS TO THE SEA, WHILE SOME SEEPS INTO THE GROUND AND RISES AGAIN AS VAPOR.'
+  lambda: 1 chunks (0 empty), first content at 1.84s, last at 1.84s
+
+== 2. a custom Runnable with transform keeps it streaming ==
+  [ 1.30s] 'THE '
+  [ 1.30s] 'WATER '
+  [ 1.30s] 'CYCLE '
+  [ 1.30s] 'I '
+  [ 1.32s] 'S '
+  ... 66 more chunks ...
+  custom: 71 chunks (0 empty), first content at 1.30s, last at 2.17s
+
+== 3. it still behaves like any other Runnable ==
+  invoke -> HELLO THERE
+  batch  -> ['A B', 'C D']
+```
+
+The custom Runnable is a Runnable like any other.
 
 ---
 
@@ -761,17 +1157,18 @@ The input schema is derived from the prompt's template variables. The output sch
 
 The scripts live in a `runnables/` folder in a LangChain lab repo. One idea per file, and each one prints its own lesson:
 
-```bash
-uv run python runnables/00_smoke.py           # is the endpoint up?
-uv run python runnables/01_the_interface.py   # invoke / stream / batch / async
-uv run python runnables/02_composition.py     # |, .pipe(), parallel, assign, pick
-uv run python runnables/03_streaming.py       # where streaming stalls
-uv run python runnables/04_batch.py           # batch, batch_as_completed, concurrency
-uv run python runnables/05_config.py          # tags, metadata, max_concurrency
-uv run python runnables/06_resilience.py      # with_retry, with_fallbacks
-uv run python runnables/07_branch.py          # RunnableBranch
-uv run python runnables/08_graph.py           # get_graph() / mermaid / schemas
-uv run python runnables/09_custom_runnable.py # subclass Runnable, implement transform
+```
+runnables/
+  00_smoke.py             the gate: is the endpoint up?
+  01_the_interface.py     invoke, stream, batch, and the async twins
+  02_composition.py       pipe, parallel, assign, pick, lambda
+  03_streaming.py         where streaming stalls
+  04_batch.py             batch, batch_as_completed, concurrency
+  05_config.py            RunnableConfig
+  06_resilience.py        with_retry, with_fallbacks
+  07_branch.py            RunnableBranch
+  08_graph.py             get_graph, draw_mermaid, schemas
+  09_custom_runnable.py   a Runnable with a transform
 ```
 
 The endpoint is configured through a `.env` file at the repository root. It is gitignored and must never be committed:
@@ -782,9 +1179,3 @@ The endpoint is configured through a `.env` file at the repository root. It is g
 | `LAB_LLM_API_KEY` | The secret. Never commit it |
 | `LAB_LLM_MODEL` | Model id exactly as the endpoint exposes it |
 | `LAB_LLM_TIMEOUT_S` | Optional. Per-request timeout, default `600` |
-
-(In the snippets above I shortened these to `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` for readability - the lab repo uses the `LAB_LLM_` prefix.)
-
-Run `00_smoke.py` first. It owns the "is the endpoint up?" checks, so if it passes the environment works and the other scripts can assume the endpoint is reachable.
-
-One note on the numbers in this article: the model is a thinking model, so chunk counts and timings vary between runs. The tables above are from a single run on 2026-12-02. The comparisons that matter are the ones measured back-to-back inside one script - 1 chunk versus 62, 2.58s versus 5.12s.
