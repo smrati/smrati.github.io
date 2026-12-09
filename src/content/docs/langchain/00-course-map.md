@@ -44,15 +44,21 @@ The lab scripts follow one rule that makes them readable: **one idea per file**.
 
 ```
 course/
-  01_models/
-    00_the_model.py
-    01_responses_api.py
-    02_reasoning_tokens.py
-    03_parameters.py
+  22_quick_start/
+    00_invoke.py
+    01_messages.py
+    02_prompts.py
+    03_few_shot.py
+    04_structured_output.py
+    05_traces.py
+    06_callbacks.py
+    07_runnables.py
     _common.py -> ../../_common.py
 ```
 
 Every folder links `_common.py` back to a single file at the repository root, so there is exactly one copy of the setup code and every script can still say `from _common import chat_model`.
+
+**Every lesson shows the whole script**, with the command to run it printed above the code block and the real output of that run printed below it. Copy one block into a file and you have a working program - there is nothing to assemble from a second block.
 
 The scripts are deliberately *teaching* scripts. Some of them make real requests that fail, on purpose, so you can see the error and understand it:
 
@@ -144,12 +150,73 @@ Where a lesson quotes numbers, they are from one run on a given day, and the art
 
 ## 5. The rules the labs follow
 
-**Credentials never appear in source.** The model factory reads the environment:
+**Credentials never appear in source.** The model factory reads the environment, and it is the only module that touches the `LAB_LLM_*` settings. Here it is in full:
 
 ```python
+"""Shared setup and helpers for every experiment in this repository.
+
+This is the one shared module. Each lesson folder links to it as `_common.py`,
+so `from _common import chat_model` works the same way in every folder while
+there is only one copy of the setup code.
+
+Credentials live in a `.env` file at the repository root - never in the code,
+never in git. Copy `.env.template` to `.env` and fill it in:
+
+    cp .env.template .env
+
+The model endpoint is OpenAI-compatible, so `ChatOpenAI` is pointed at it with
+an explicit `base_url`. The model name, base URL and API key are read from the
+environment, so no secret is ever written down in a source file.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import re
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from dotenv import load_dotenv
+from langchain_openai import ChatOpenAI
+
+# This file lives at the repository root. When a lesson folder imports it
+# through a symlink, `.resolve()` still lands on this real path.
+REPO_ROOT = Path(__file__).resolve().parent
+load_dotenv(REPO_ROOT / ".env")
+
+DEFAULT_TIMEOUT_S = 600
+
+
+def required_setting(name: str) -> str:
+    """Read a required setting, failing with a message a human can act on.
+
+    A missing credential is a setup mistake, not a bug, so it gets a plain
+    explanation rather than a KeyError traceback.
+    """
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise SystemExit(
+            f"Cannot start: {name} is not set.\n"
+            f"Copy .env.template to .env and fill in LAB_LLM_BASE_URL, "
+            f"LAB_LLM_API_KEY and LAB_LLM_MODEL."
+        )
+    return value
+
+
 def chat_model(**kwargs) -> ChatOpenAI:
-    """A ChatOpenAI pointed at the OpenAI-compatible endpoint in `.env`."""
+    """A ChatOpenAI pointed at the OpenAI-compatible endpoint in `.env`.
+
+    `use_responses_api` is set explicitly because LangChain infers the API from
+    the model name independently of `base_url` - most OpenAI-compatible servers
+    implement `/v1/chat/completions` only, and inference would silently route
+    to `/v1/responses`.
+    """
     timeout = float(os.environ.get("LAB_LLM_TIMEOUT_S", DEFAULT_TIMEOUT_S))
+    # `setdefault` rather than a literal, so a caller can override a setting
+    # without it colliding with the default.
     kwargs.setdefault("temperature", 0)
     kwargs.setdefault("timeout", timeout)
     return ChatOpenAI(
@@ -160,6 +227,81 @@ def chat_model(**kwargs) -> ChatOpenAI:
         max_retries=2,
         **kwargs,
     )
+
+
+def timed(stream: Iterator[str]) -> list[tuple[float, str]]:
+    """Record the time each chunk arrived, relative to the first one."""
+    start = time.time()
+    return [(time.time() - start, chunk) for chunk in stream]
+
+
+def public_model_name() -> str:
+    """The model id, for printing.
+
+    The articles are published, and they show a placeholder rather than
+    the reader's own endpoint - so a script prints the same placeholder
+    and the output quoted in an article is what the script actually
+    printed. The real value is still one call away:
+
+        print("  model id->", model.model_name)   # the real thing, for you
+    """
+    return "<your-model-id>"
+
+
+def public_base_url() -> str:
+    """The base URL, for printing. Same reason as `public_model_name`."""
+    return "<your-base-url>"
+
+
+# Terminal colour codes. LangChain prints its debug output with them, and
+# they are unreadable once the output is in a file.
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def plain(text: str, model: object) -> str:
+    """Make captured output fit to be printed: no colours, no identifiers.
+
+    Two things get in the way of printing a captured run as it is. The
+    terminal colours are noise in a file. And the raw provider response
+    carries the endpoint's own model id, which the published articles
+    show as a placeholder.
+    """
+    text = ANSI_ESCAPE.sub("", text)
+    text = text.replace(model.model_name, public_model_name())
+    text = text.replace(model.openai_api_base, public_base_url())
+    return text
+
+
+def capture_stdout(action: Callable[[], object], model: object) -> str:
+    """Run something that prints, and return what it printed - cleaned up.
+
+    LangChain's debug output and its callback handlers both write to
+    stdout, with terminal colours and with the provider's own model id in
+    it. This captures that, tidies it, and hands it back as a string.
+    """
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        action()
+    return plain(buffer.getvalue(), model)
+
+def show(label: str, chunks: list[tuple[float, str]], keep: int = 5) -> None:
+    """Print a few non-empty chunks with the time each one arrived.
+
+    The model is a "thinking" model, so many chunks arrive with no text.
+    Those are counted but not printed - showing them would bury the answer.
+    """
+    non_empty = [(at, chunk) for at, chunk in chunks if chunk]
+    for at, chunk in non_empty[:keep]:
+        print(f"  [{at:5.2f}s] {chunk!r}")
+    if len(non_empty) > keep:
+        print(f"  ... {len(non_empty) - keep} more chunks ...")
+    if not non_empty:
+        print("  (no content chunks)")
+        return
+    print(
+        f"  {label}: {len(chunks)} chunks ({len(chunks) - len(non_empty)} empty), "
+        f"first content at {non_empty[0][0]:.2f}s, last at {non_empty[-1][0]:.2f}s"
+    )
 ```
 
 A missing setting raises a `SystemExit` that names the setting and points at `.env.template`, rather than letting a `KeyError` traceback be the only output.
@@ -167,3 +309,5 @@ A missing setting raises a `SystemExit` that names the setting and points at `.e
 **Errors teach.** Where a script expects a failure, it catches the specific exception and says what it means and what to do next.
 
 **The script is the source of truth.** Every code block in these articles came from a file you can run. If an article and the script ever disagree, the script is right.
+
+That last rule is why a lesson shows the whole script rather than a fragment of it. The article and the script are the same text, so they cannot drift apart.
