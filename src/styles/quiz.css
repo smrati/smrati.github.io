@@ -1,0 +1,62 @@
+/* Interactive quiz - used by the self-assessment sections in the tutorials. */
+
+.quiz {
+	border: 1px solid var(--sl-color-hairline);
+	border-radius: 0.5rem;
+	padding: 0.5rem 1.25rem 1.25rem;
+	margin: 1.5rem 0;
+}
+.quiz__q {
+	border: 0;
+	border-bottom: 1px solid var(--sl-color-hairline);
+	margin: 0;
+	padding: 1rem 0;
+}
+.quiz__q legend {
+	font-weight: 600;
+	padding: 0;
+}
+.quiz__q label {
+	display: block;
+	margin: 0.35rem 0;
+	cursor: pointer;
+}
+.quiz__q[data-result='correct'] legend {
+	color: #1a7f37;
+}
+.quiz__q[data-result='wrong'] legend {
+	color: #cf222e;
+}
+html[data-theme='dark'] .quiz__q[data-result='correct'] legend {
+	color: #3fb950;
+}
+html[data-theme='dark'] .quiz__q[data-result='wrong'] legend {
+	color: #f85149;
+}
+.quiz__bar {
+	display: flex;
+	align-items: center;
+	gap: 1rem;
+	padding-top: 1rem;
+}
+.quiz__check {
+	background: var(--sl-color-accent);
+	color: var(--sl-color-white);
+	border: 0;
+	border-radius: 0.25rem;
+	padding: 0.45rem 1rem;
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+.quiz__check:hover {
+	background: var(--sl-color-accent-high);
+}
+.quiz__count {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}
+.quiz__score {
+	margin: 0.75rem 0 0;
+	font-weight: 600;
+}

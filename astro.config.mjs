@@ -9,6 +9,16 @@ import rehypeKatex from 'rehype-katex';
 // https://astro.build/config
 export default defineConfig({
 	site: 'https://smrati.github.io',
+	redirects: {
+		// The quick start moved from the llms section into the dedicated
+		// langchain section. The old URL is still live, so keep it working.
+		'/llms/langchain_quick_start': '/langchain/langchain-quick-start',
+		// The graph lessons moved from the langchain section into their own
+		// langgraph section. Same pages, new URLs - keep the old ones working.
+		'/langchain/15-langgraph': '/langgraph/15-langgraph',
+		'/langchain/16-persistence-and-hitl': '/langgraph/16-persistence-and-hitl',
+		'/langchain/17-subgraphs-and-functional-api': '/langgraph/17-subgraphs-and-functional-api',
+	},
 	markdown: {
 		processor: unified({
 			remarkPlugins: [remarkMath],
@@ -25,7 +35,7 @@ export default defineConfig({
 		starlight({
 			title: 'Engineering Notes',
 			description: 'Exploring software engineering, AI and distributed systems',
-			customCss: ['katex/dist/katex.min.css'],
+			customCss: ['katex/dist/katex.min.css', './src/styles/quiz.css'],
 			social: [
 				{
 					icon: 'github',
@@ -38,8 +48,8 @@ export default defineConfig({
 					href: 'https://www.linkedin.com/in/smrati/',
 				},
 			],
-			sidebar: [
-				{ label: 'All articles', link: '/articles/' },
+		sidebar: [
+			{ label: 'All articles', link: '/articles/' },
 				{
 					label: 'Python Engineering',
 					items: [{ autogenerate: { directory: 'python' } }],
@@ -52,6 +62,14 @@ export default defineConfig({
 				{
 					label: 'LLMs & Transformers',
 					items: [{ autogenerate: { directory: 'llms' } }],
+				},
+				{
+					label: 'LangChain',
+					items: [{ autogenerate: { directory: 'langchain' } }],
+				},
+				{
+					label: 'LangGraph',
+					items: [{ autogenerate: { directory: 'langgraph' } }],
 				},
 				{
 					label: 'RAG & Vector Databases',
