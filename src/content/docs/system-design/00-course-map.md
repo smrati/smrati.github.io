@@ -27,7 +27,7 @@ defend the whole thing.
 
 1. [How the sprint is built](#1-how-the-sprint-is-built)
 2. [The twenty days](#2-the-twenty-days)
-3. [Day 1](#3-day-1)
+3. [Day 1 and Day 2](#3-day-1-and-day-2)
 4. [The rules](#4-the-rules)
 
 ---
@@ -58,10 +58,10 @@ far more impressive in an interview than a list of technologies.
 | Day | Topic | What it settles |
 | --- | --- | --- |
 | 1 | [Solution Architecture Fundamentals](/system-design/01-solution-architecture-fundamentals/) | How a business problem becomes an architecture decision |
-| 2 | Domain modelling and use cases | What the business actually does, in the company's words |
-| 3 | Event-driven architecture | Events, brokers, delivery semantics, the outbox pattern |
-| 4 | Data modelling and storage | Relational, document and vector stores; schema evolution |
-| 5 | Caching and performance | Where the latency actually goes, and what to cache |
+| 2 | [System Design Fundamentals](/system-design/03-system-design-fundamentals/) | Scaling, load balancing, caching, rate limiting, and the database bottleneck |
+| 3 | Distributed systems and event-driven architecture | Events, brokers, delivery semantics, the outbox pattern |
+| 4 | Domain and data modelling | What the business actually does, and how it is stored |
+| 5 | Caching and performance | Where the latency goes, and what to cache |
 | 6 | Consistency, transactions and sagas | When ACID stops being available |
 | 7 | API design | REST, versioning, idempotency, pagination, error contracts |
 | 8 | Authentication and authorisation | OIDC, RBAC versus ABAC, document-level security |
@@ -70,7 +70,7 @@ far more impressive in an interview than a list of technologies.
 | 11 | Observability | Logs, metrics, traces, and the SLIs you alert on |
 | 12 | Infrastructure as code | Terraform, environments, secrets, change control |
 | 13 | Containers and Kubernetes | Pods, services, jobs, autoscaling |
-| 14 | Scaling | Vertical, horizontal, queues, and what to scale first |
+| 14 | Scaling and capacity | Vertical, horizontal, queues, and what to scale first |
 | 15 | Cost architecture | Unit economics, cost per query, budgets and guardrails |
 | 16 | Security architecture | Threat modelling, zero trust, encryption, secrets |
 | 17 | Disaster recovery | RPO, RTO, backups, multi-zone failover |
@@ -80,9 +80,9 @@ far more impressive in an interview than a list of technologies.
 
 ---
 
-## 3. Day 1
+## 3. Day 1 and Day 2
 
-**Today: Solution Architecture Fundamentals.**
+**Day 1 - Solution Architecture Fundamentals.**
 
 - The [lesson](/system-design/01-solution-architecture-fundamentals/) - requirements, architectural styles, layered/hexagonal/clean, SOLID, ADRs, and the interview round.
 - The [labs](/system-design/02-day-1-labs/) - four runnable scripts: a requirements lint, the sizing arithmetic, a weighted decision matrix, and a hexagonal boundary check.
@@ -93,6 +93,23 @@ Day 1 ends with an interview question that has no clean yes or no answer:
 > application with 30 modules. The CTO asks you to migrate the entire
 > application to microservices because they believe microservices are more
 > scalable. Would you recommend this migration? Why or why not?
+
+**Day 2 - System Design Fundamentals.**
+
+- The [lesson](/system-design/03-system-design-fundamentals/) - scaling, load balancing, caching, API gateways, rate limiting, sync versus async, database bottlenecks, and capacity estimation.
+- The [labs](/system-design/04-day-2-labs/) - a load balancing simulation, the three cache failure modes, a rate limiter comparison, and the capacity arithmetic.
+
+Day 2 ends with this:
+
+> Your FastAPI application handles 500 requests per second on a single server.
+> Traffic increases to 5,000 requests per second, and the application starts
+> showing high CPU, slow database queries and request timeouts. As a Solution
+> Architect, how would you approach this problem?
+
+Both days share the same shape, and it is worth noticing what that shape
+teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
+where you decide the shape. Day 2 is where you find out whether it was
+right.
 
 ---
 
