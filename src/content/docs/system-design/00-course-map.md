@@ -1,0 +1,104 @@
+---
+title: The 20-Day Architecture Sprint
+description: Twenty days from requirements to distributed systems - one topic a day, each with a lab and an interview question
+date: 2026-12-10
+sidebar:
+  order: 2
+---
+
+# The 20-Day Architecture Sprint
+
+> **Audience:** A Python developer who wants to be able to design a system and defend the design in an interview.
+
+Twenty days, twenty topics, roughly eight hours each. Every day has the same
+shape:
+
+1. **The concept** - what it is, when it applies, and how it fails.
+2. **A lab** - a script you run, so the numbers in the lesson are measured rather than remembered.
+3. **An assignment** - a design problem with no single right answer.
+4. **An interview question** - answered out loud, because reading about an answer is not the same as producing one.
+
+The sprint is ordered. Day 1 asks what you are building. Day 20 asks you to
+defend the whole thing.
+
+---
+
+## Table of Contents
+
+1. [How the sprint is built](#1-how-the-sprint-is-built)
+2. [The twenty days](#2-the-twenty-days)
+3. [Day 1](#3-day-1)
+4. [The rules](#4-the-rules)
+
+---
+
+## 1. How the sprint is built
+
+**The labs live in the learning repository**, next to the LangChain ones, in
+`course/22_architecture/`. They need nothing but the standard library, so they
+run offline:
+
+```bash
+uv run python course/22_architecture/00_requirements.py
+```
+
+**The rule that makes the sprint work:** write the answer down. A decision you
+cannot write down is a decision you cannot defend, and in an interview the
+defending is the whole job.
+
+Each day's design decisions end up as an **Architecture Decision Record** - a
+short document with the context, the options, the choice and the consequences.
+The sprint collects them. By Day 20 they are a portfolio of reasoning, which is
+far more impressive in an interview than a list of technologies.
+
+---
+
+## 2. The twenty days
+
+| Day | Topic | What it settles |
+| --- | --- | --- |
+| 1 | [Solution Architecture Fundamentals](/system-design/01-solution-architecture-fundamentals/) | How a business problem becomes an architecture decision |
+| 2 | Domain modelling and use cases | What the business actually does, in the company's words |
+| 3 | Event-driven architecture | Events, brokers, delivery semantics, the outbox pattern |
+| 4 | Data modelling and storage | Relational, document and vector stores; schema evolution |
+| 5 | Caching and performance | Where the latency actually goes, and what to cache |
+| 6 | Consistency, transactions and sagas | When ACID stops being available |
+| 7 | API design | REST, versioning, idempotency, pagination, error contracts |
+| 8 | Authentication and authorisation | OIDC, RBAC versus ABAC, document-level security |
+| 9 | Multi-tenancy and data isolation | Row, schema or database per tenant |
+| 10 | Reliability patterns | Timeouts, retries, circuit breakers, bulkheads, backpressure |
+| 11 | Observability | Logs, metrics, traces, and the SLIs you alert on |
+| 12 | Infrastructure as code | Terraform, environments, secrets, change control |
+| 13 | Containers and Kubernetes | Pods, services, jobs, autoscaling |
+| 14 | Scaling | Vertical, horizontal, queues, and what to scale first |
+| 15 | Cost architecture | Unit economics, cost per query, budgets and guardrails |
+| 16 | Security architecture | Threat modelling, zero trust, encryption, secrets |
+| 17 | Disaster recovery | RPO, RTO, backups, multi-zone failover |
+| 18 | Testing architecture | Unit, contract, integration, load and failure testing |
+| 19 | Architecture review and refactoring | Strangler patterns, tech debt, revisiting ADRs |
+| 20 | Capstone | Design, defend and review an entire platform |
+
+---
+
+## 3. Day 1
+
+**Today: Solution Architecture Fundamentals.**
+
+- The [lesson](/system-design/01-solution-architecture-fundamentals/) - requirements, architectural styles, layered/hexagonal/clean, SOLID, ADRs, and the interview round.
+- The [labs](/system-design/02-day-1-labs/) - four runnable scripts: a requirements lint, the sizing arithmetic, a weighted decision matrix, and a hexagonal boundary check.
+
+Day 1 ends with an interview question that has no clean yes or no answer:
+
+> You are appointed as a Solution Architect. The company has a monolithic Python
+> application with 30 modules. The CTO asks you to migrate the entire
+> application to microservices because they believe microservices are more
+> scalable. Would you recommend this migration? Why or why not?
+
+---
+
+## 4. The rules
+
+- **Run the labs.** An article with unmeasured numbers is a blog post.
+- **Write the answer.** The assignment and the interview answer both go in your own words.
+- **Say the trade-off out loud.** Every decision has one. If you cannot name the cost, you have not made a decision - you have made a preference.
+- **Nothing here is a law.** Monoliths, microservices, hexagonal, clean - they are tools. The interview is not testing whether you picked the fashionable one. It is testing whether you can say *why*, and *what it costs*.
