@@ -1,0 +1,1296 @@
+---
+title: "Day 1: Solution Architecture Fundamentals"
+description: How a business problem becomes an architecture decision - functional and non-functional requirements, monolith or microservices, hexagonal and clean architecture, SOLID, and architecture decision records
+date: 2026-12-10
+sidebar:
+  order: 3
+---
+
+# Day 1: Solution Architecture Fundamentals
+
+> **Audience:** A Python developer who can build a feature but has never had to defend why the system around it is shaped the way it is.
+>
+> **Time:** about eight hours. **Lab:** four scripts in `course/22_architecture/` - see [the labs](/system-design/02-day-1-labs/).
+
+Part of [the 20-Day Architecture Sprint](/system-design/00-course-map/).
+
+Today is the day the question changes.
+
+**A software developer asks:** "How do I implement this feature?"
+
+**A solution architect asks:** "What is the best overall solution to this business problem, given cost, scalability, security, reliability and maintainability?"
+
+Both questions are legitimate. Only one of them is asked in the interview.
+
+---
+
+## Table of Contents
+
+1. [The question that changes](#1-the-question-that-changes)
+2. [The architecture decision process](#2-the-architecture-decision-process)
+3. [Functional and non-functional requirements](#3-functional-and-non-functional-requirements)
+4. [Sizing: the numbers behind the diagram](#4-sizing-the-numbers-behind-the-diagram)
+5. [Architectural styles](#5-architectural-styles)
+6. [Inside the application: layered, hexagonal, clean](#6-inside-the-application-layered-hexagonal-clean)
+7. [SOLID, applied](#7-solid-applied)
+8. [Architecture decision records](#8-architecture-decision-records)
+9. [The assignment](#9-the-assignment)
+10. [The interview round](#10-the-interview-round)
+11. [Self-assessment](#11-self-assessment)
+12. [What to take away](#12-what-to-take-away)
+
+---
+
+## 1. The question that changes
+
+A company approaches you with this requirement:
+
+> We want to build an enterprise platform where employees can upload documents,
+> search them, and ask questions using AI.
+
+As a Python developer, the first four things in your head are FastAPI, LangGraph,
+PostgreSQL and pgvector. They are not wrong. They are simply **answers to a
+question nobody asked yet**, and they cost you the ability to have a different
+answer later.
+
+As an architect, the first four things in your head are:
+
+| # | Question | Why it changes the architecture |
+| --- | --- | --- |
+| 1 | How many employees? | Sets the scale that decides monolith versus microservices |
+| 2 | How many documents, and how large? | Decides object storage versus a database, and the queue design |
+| 3 | What file types? | Decides the extraction pipeline, and whether OCR is in scope |
+| 4 | How fast must an answer arrive? | Decides synchronous versus asynchronous, and the latency budget |
+| 5 | Are the documents confidential? | Decides encryption, key management and audit |
+| 6 | How is per-document access controlled? | Decides whether authorization lives in the query, the database, or the retrieval layer |
+| 7 | What if the LLM provider is down? | Decides whether there is a fallback, a queue, or a degraded mode |
+| 8 | What is the budget? | Decides managed services versus self-hosted, and whether the answer is "yes" at all |
+| 9 | AWS, Azure or on-premises? | Decides the queue, the storage, the vector search and the deploy story |
+| 10 | What does it cost if it is down for an hour? | Decides the availability target and the recovery design |
+
+Notice that **not one of those questions has a technology in it.** That is the
+shift. The technology is the last step of a process, not the first.
+
+### The cost of skipping this
+
+A plausible story, and it happens constantly: the team picks microservices
+because it is what the new senior engineer wants to work on, splits the
+ingestion path into three services with their own databases, and now every
+search needs a fan-out join across three services with eventual consistency
+and no transaction. The feature that took two weeks now takes two months, and
+the bug that appears only when the notification service is late is not
+reproducible.
+
+None of that was caused by microservices being a bad idea. It was caused by
+choosing an architecture before knowing what problem it was solving.
+
+### What "thinking like an architect" actually means
+
+It is not knowing more technologies. It is three specific habits:
+
+1. **Interrogate the requirement before you design for it.** Most requirements
+   are stated as a solution in disguise. "We need microservices" is a decision
+   masquerading as a requirement, and your job is to find the requirement
+   underneath it - usually *we need to deploy the ingestion path without
+   waiting for the API release cycle*.
+2. **Turn every requirement into something you can test.** If you cannot say
+   how you would know it was met, it is not a requirement yet.
+3. **Name the cost of your decision.** Every architecture choice buys something
+   and pays for it. An answer without a trade-off is not an answer, it is a
+   preference.
+
+---
+
+## 2. The architecture decision process
+
+This is the spine of the day, and it is the spine of the interview.
+
+```mermaid
+flowchart LR
+    BR["1. Business requirements"] --> TR["2. Technical requirements"]
+    TR --> AD["3. Architecture design"]
+    AD --> TS["4. Technology selection"]
+    TS --> IV["5. Implementation and validation"]
+    IV -. "feedback: what we learned" .-> BR
+```
+
+### 1. Business requirements
+
+What problem are we solving, for whom, and what does success look like in the
+business's language?
+
+"Employees waste six hours a day finding documents" is a business requirement.
+"Build a RAG pipeline" is not - it is a solution, and it is the architect's
+job to produce it, not the stakeholder's.
+
+### 2. Technical requirements
+
+Functional and non-functional, both measurable. This is section 3.
+
+### 3. Architecture design
+
+Components, how data flows between them, the integrations, and the deployment
+topology. This is where the styles in section 5 come in.
+
+### 4. Technology selection
+
+Python, FastAPI, PostgreSQL, pgvector, Kafka, AWS, Kubernetes. Chosen last,
+and chosen against criteria you wrote down in step 2.
+
+### 5. Implementation and validation
+
+Deployment, testing, monitoring, and the optimisation loop. **Validation feeds
+back into step 1** - which is why the diagram has an arrow back. An
+architecture that has never been load-tested is a guess.
+
+### The deliverable of each stage
+
+| Stage | Produces |
+| --- | --- |
+| Business requirements | A problem statement, a list of users, and the cost of getting it wrong |
+| Technical requirements | A requirements catalogue: FR-numbers and NFR-numbers, each testable |
+| Architecture design | A component diagram, a data flow, a deployment view, and the ADRs behind the significant choices |
+| Technology selection | A scored comparison against the criteria, with the rejected options written down |
+| Implementation and validation | Dashboards with the NFRs on them, and the incident log that feeds the next iteration |
+
+### Quality attribute scenarios
+
+The most senior thing you can do with a non-functional requirement is write it
+as a **scenario** - six parts, each of which must be filled in:
+
+| Part | Example |
+| --- | --- |
+| **Stimulus** | A user uploads a 40 MB PDF |
+| **Environment** | Normal operation, 500 concurrent users |
+| **Artifact** | The upload endpoint |
+| **Response** | Returns a job id in under 500 ms; processing continues asynchronously |
+| **Measure** | 99% of uploaded documents are searchable within 5 minutes |
+
+The measure is what makes it a requirement. The rest is what makes it
+*actionable* - and notice that the response and the measure are the reason
+you need a queue, a worker pool, and an idempotent pipeline. The requirement
+produced the architecture.
+
+---
+
+## 3. Functional and non-functional requirements
+
+This is the most frequently tested concept in a solution architecture
+interview, and the reason it comes up so often is that it is where most
+developers' answers turn vague.
+
+### Functional requirements - what the system does
+
+- Users can upload PDF, DOCX, XLSX and image files.
+- Users can search documents by keyword.
+- Users can ask questions in natural language and get an answer with citations.
+- The system generates a summary for each uploaded document.
+- Administrators manage users, roles and document permissions.
+- Users only access documents they are authorized to view.
+
+These describe **capabilities**. A functional requirement is satisfied when
+the capability is there and behaves correctly.
+
+### Non-functional requirements - how well the system does it
+
+| Quality | Example requirement | How it is measured |
+| --- | --- | --- |
+| Performance | Search returns within 2 seconds at p95 | Load test with a percentile assertion |
+| Scalability | Supports 500 concurrent users | Concurrency test at the target |
+| Availability | 99.9% monthly | Error budget, from real traffic |
+| Security | Encrypted at rest and in transit; access checked per request | Automated policy check plus audit log |
+| Reliability | No uploaded document is lost; RPO 15 minutes, RTO 60 minutes | Failure injection and a restore drill |
+| Maintainability | Modules are independently testable and deployable | A build check, not a sentence |
+| Observability | Centralised logs, metrics and traces; SLOs alert | The alert fires correctly during a drill |
+| Cost | Within $2,000 of infrastructure spend per month | The bill, and a budget alert |
+
+### The measurable rule
+
+> "The system should be fast" is not a requirement.
+> "95% of search requests complete within 2 seconds at 1,000 concurrent users" is.
+
+A non-functional requirement should be **measurable**. That single rule fixes
+most of the trouble in a requirements review, and it is worth being able to
+say out loud in an interview:
+
+> "A non-functional requirement has to be measurable, because an NFR you
+> cannot measure is an NFR you cannot test, cannot size, and cannot trade off
+> against cost. If I cannot put a number on it, I do not understand it well
+> enough to design for it."
+
+The lab for this is a tiny linter - it reads a requirements catalogue and
+rejects the vague ones, and shows the rewrite. The full script and its output
+are in [the labs](/system-design/02-day-1-labs/#1-a-requirements-lint).
+
+### Which NFR drives which architectural decision
+
+This mapping is the real skill. An architect who knows "performance drives
+caching and indexing" is useful; one who knows *which* NFR drives *which*
+decision can defend the design.
+
+| Non-functional requirement | Architectural response |
+| --- | --- |
+| Answers within 10 seconds | Asynchronous pipeline; retrieval is synchronous, generation is not on the request path |
+| 500 concurrent users | Horizontal scaling of the API tier; connection pooling; no shared in-process state |
+| 99.9% availability | Multi-zone database, stateless API tier, health checks, graceful degradation when the LLM is down |
+| Document-level authorization | Authorization data must be part of the retrieval query - a filter, not a post-filter |
+| 2 minutes per document, 200 documents a day | A broker and a worker pool; the upload request returns immediately |
+| Within budget | Managed services at this scale; self-hosting only where it is cheaper or required |
+| No document lost | Object storage with versioning; an outbox so the write and the event cannot disagree |
+
+That last row is the one people miss. "No document is lost" is a *data*
+requirement, and it dictates a storage design (versioned object storage) and a
+*messaging* design (transactional outbox). You cannot get it by being careful.
+
+---
+
+## 4. Sizing: the numbers behind the diagram
+
+Architecture is argued with numbers. The lab computes the numbers for the
+document platform, and they change the answer.
+
+Assumptions for the case study: 5,000 employees, 500 concurrent users,
+200 documents uploaded per day averaging 2 MB, documents of 20 pages,
+800-token chunks, 1,536-dimension embeddings, and 4 questions per active user
+per day.
+
+```text
+peak traffic          1,200 questions in the peak hour
+                      0.33 requests/second sustained, 2.67 at the burst peak
+storage               143 GB/year of originals, ~428 GB with text and previews
+vectors               1,095,000 chunks/year = 6.3 GB of vectors, ~12.5 GB indexed
+processing            400 minutes/day, and 80 minutes in the peak hour where only 60 exist
+model spend           $152/month at current volume
+```
+
+Three things fall out of that arithmetic, and each one is an architectural
+decision:
+
+**The traffic is tiny.** 2.67 requests per second at the peak does not need
+a service mesh, twelve replicas, or a message bus for the request path. It
+needs one well-sized application and a database. If you reach for
+microservices at this number, you are buying complexity you will not use.
+
+**The model is not the expensive part.** $152 a month of tokens against a
+$2,000 infrastructure budget. The fixed cost - the database, the workers, the
+queue, the monitoring - dominates. That is the strongest argument against
+splitting the system into services, because each service adds fixed cost and
+the variable cost is already trivial.
+
+**The processing is the real constraint.** 80 minutes of work in a 60-minute
+peak hour means one worker is not enough. This is the number that justifies a
+broker and a worker pool - not "microservices are more scalable", but "a
+document takes two minutes to process, so the work cannot live inside the
+request".
+
+And because the model cost grows linearly while infrastructure cost grows in
+steps, the question at 10x is "which step are we on?", not "which
+architecture do we migrate to".
+
+The full arithmetic is in [the labs](/system-design/02-day-1-labs/#2-sizing-the-workload).
+
+---
+
+## 5. Architectural styles
+
+### 5.1 Monolith
+
+One application, one deployment, all the business capabilities inside it.
+
+```mermaid
+flowchart TB
+    Client["Web client"] --> API["FastAPI"]
+    API --> Users["Users module"]
+    API --> Docs["Documents module"]
+    API --> Search["Search module"]
+    Users --> DB[("PostgreSQL")]
+    Docs --> DB
+    Search --> DB
+```
+
+**Advantages:** simple to start, trivial local debugging, one deployment, low
+operational cost, real transactions across the whole domain.
+
+**Disadvantages:** the whole application scales together, one broken module can
+take everything down, the codebase grows until changing anything is risky, and
+different teams end up sharing one release train.
+
+**Is a monolith always bad? No.** A **modular monolith** - one deployment,
+internally split into modules with enforced boundaries - is frequently the
+right answer, especially when the product is small, the team is small, and the
+requirements change every sprint. It gives you most of the modularity of
+services without the network, without the distributed transactions, and
+without the operational tax.
+
+### 5.2 Modular monolith
+
+The same monolith, but the modules are not allowed to reach into each other.
+The boundaries are code, not convention - you enforce them with a build check.
+
+```text
+app/
+├── documents/        # owns the document aggregate and its tables
+│   ├── domain/
+│   ├── application/
+│   └── infrastructure/
+├── search/           # owns indexing and retrieval
+├── identity/         # owns users, roles, permissions
+└── platform/         # shared technical code only - logging, config, db session
+```
+
+Two rules make it work:
+
+1. **Modules never import each other.** They communicate through explicit
+   interfaces, which is what makes the later split into services a
+   configuration change rather than a rewrite.
+2. **Shared code is technical, not domain.** A `platform/` package may hold a
+   logger and a database session. It may not hold a business rule. The moment
+   it does, you have a distributed monolith - every service importing the same
+   shared library and deploying in lockstep.
+
+In Python the boundary check is a build step. `import-linter` encodes the
+rules as contracts; a hand-rolled `ast` scan does the same in about thirty
+lines. The lab does the second one, and shows a layout that passes and a
+layout that does not - [the labs](/system-design/02-day-1-labs/#4-ports-and-dependency-rules).
+
+### 5.3 Microservices
+
+Independently deployable services, usually organised around business
+capabilities, each owning its data.
+
+```mermaid
+flowchart TB
+    Client["Web client"] --> GW["API Gateway"]
+    GW --> U["User service"]
+    GW --> D["Document service"]
+    GW --> S["Search service"]
+    U --> UDB[("User DB")]
+    D --> DDB[("Document DB")]
+    S --> SDB[("Vector DB")]
+```
+
+**Advantages:** independent deployment and scaling, clear ownership per
+service, technology freedom per service, and real failure isolation when it is
+designed for.
+
+**Disadvantages - and this is the part to memorise:**
+
+| You get | You pay |
+| --- | --- |
+| Independent deployment | Every call can fail, and now it is over the network |
+| Independent scaling | No more joins; data is copied or fetched across services |
+| Independent data ownership | No cross-service transactions; you need sagas and eventual consistency |
+| Failure isolation | Partial failures, retries, idempotency, timeouts, circuit breakers |
+| Team autonomy | Distributed debugging, distributed deploys, and the on-call burden of more moving parts |
+
+That table is the **distributed systems tax**. It is not a bug and it is not
+avoidable - it is the price of the entry fee, and it should be quoted from
+memory when someone asks you about microservices.
+
+### 5.4 Monolith versus microservices
+
+| Dimension | Monolith | Microservices |
+| --- | --- | --- |
+| Deployment | Together | Independently |
+| Scaling | Whole application | Per service |
+| Communication | In-process | Network |
+| Data | Often one database | Service-owned |
+| Complexity | Lower at first | Higher from day one |
+| Operations | Simpler | More demanding |
+| Best fit | Small or moderate systems | Complex systems with independently evolving parts |
+
+### 5.5 The senior-level answer
+
+The scenario: you join a company with a monolithic application containing 30
+modules. The CTO asks you to migrate everything to microservices.
+
+> "I would not recommend an immediate migration without understanding the
+> business and technical drivers. First I would assess the deployment
+> bottlenecks, the scaling requirements, the team ownership, the module
+> coupling and the operational maturity. If independent deployment or scaling
+> is genuinely required, I would incrementally extract suitable business
+> capabilities using a strangler pattern."
+
+Then say what *specifically* you would extract and why, because "suitable
+business capabilities" is where the answer gets marked. A good example:
+
+> "The document ingestion path is the first candidate. It has a different
+> scaling profile from the query path - it is bursty, slow, and long-running
+> - it can own its own database, and it is bounded by a clear interface:
+> `DocumentUploaded`. Extracting it does not require a distributed transaction
+> if the document service owns the document record and publishes the event."
+
+That is the shape of a good answer: **a named candidate, a named reason, a
+named interface, and a named next step.** Section 10 goes through this
+question in full.
+
+### 5.6 Event-driven architecture
+
+Components communicate by publishing and consuming events.
+
+```mermaid
+flowchart LR
+    Doc["Document service"] -->|"DocumentUploaded"| Broker[("Message broker")]
+    Broker --> OCR["OCR worker"]
+    Broker --> Emb["Embedding worker"]
+    Broker --> Not["Notification worker"]
+```
+
+When an employee uploads a document:
+
+1. The document service stores the file.
+2. It publishes a `DocumentUploaded` event.
+3. An OCR service consumes it.
+4. An embedding service consumes it and writes vectors.
+5. A notification service tells the user it is ready.
+
+**Why not just do all of that inside the upload request?** Because processing
+takes up to two minutes. A client that holds a connection open for two
+minutes will time out, and if the client retries, you process the document
+twice. The queue gives you three things at once: the request returns in
+milliseconds, the work scales independently, and a failure can be retried
+without the user noticing.
+
+Technologies: Kafka, AWS SQS, AWS SNS, RabbitMQ.
+
+**The concepts that matter** - and Day 3 goes through them properly:
+
+- **At-least-once delivery** is the realistic default. Exactly-once is a
+  marketing word; what you get is at-least-once plus idempotent consumers.
+- **Idempotent consumers** - the same event processed twice must produce the
+  same result as once. Deduplicate by event id, not by hope.
+- **Dead-letter queues** - where the poison messages go, and who looks at them.
+- **Retry policies** with exponential backoff and jitter.
+- **Event ordering** - only where you need it, and only where the broker can
+  guarantee it (SQS FIFO gives ordering per message group; a plain queue
+  gives nothing).
+- **Eventual consistency** - and the user-visible consequences of it.
+- **The outbox pattern** - how you publish an event reliably from a
+  transactional database without the dual-write problem.
+
+---
+
+## 6. Inside the application: layered, hexagonal, clean
+
+These three organise the code *inside* a component. They are not alternatives
+to the styles above - a service can be hexagonal, and a monolith can be
+layered.
+
+### 6.1 Layered
+
+Four layers, each with one job.
+
+| Layer | Responsibility | Typical contents |
+| --- | --- | --- |
+| Presentation | HTTP APIs, controllers | FastAPI routers, request/response models |
+| Application | Use cases and orchestration | `UploadDocument`, `AnswerQuestion` |
+| Domain | Business rules | Entities, value objects, policies |
+| Infrastructure | Everything external | PostgreSQL, S3, the LLM SDK, the queue |
+
+```text
+app/
+├── api/
+│   └── document_routes.py
+├── application/
+│   └── upload_document.py
+├── domain/
+│   └── document.py
+└── infrastructure/
+    ├── postgres_repository.py
+    └── s3_storage.py
+```
+
+The rule: the API layer does not contain business logic. It parses the
+request, calls a use case, and shapes the response. Everything that is a
+*rule* - "a document over 50 MB is rejected", "only an admin can change
+permissions" - lives in the domain, where it can be tested without a
+database.
+
+The weakness of plain layering: the layer *above* still tends to know about
+the layer *below*. Application code imports the S3 SDK, and then swapping S3
+for Azure Blob means editing the use case.
+
+### 6.2 Hexagonal - ports and adapters
+
+The central idea: **your business logic does not depend on external
+infrastructure.** The domain owns an interface - a *port* - and adapters
+outside the core implement it.
+
+```mermaid
+flowchart LR
+    subgraph Core["The core"]
+        UC["AnswerQuestion"]
+        PORT["LLMProvider - the port"]
+    end
+    HTTP["FastAPI route"] --> UC
+    UC --> PORT
+    OPENAI["OpenAI adapter"] -. "implements" .-> PORT
+    OLLAMA["Ollama adapter"] -. "implements" .-> PORT
+    PG["Postgres adapter"] -. "implements" .-> PORT
+```
+
+In Python, a port is a `Protocol`:
+
+```python
+from typing import Protocol
+
+
+class LLMProvider(Protocol):
+    """The capability the business needs from a language model."""
+
+    async def generate(self, prompt: str) -> str:
+        ...
+```
+
+The use case takes the port and knows nothing else:
+
+```python
+class AnswerQuestion:
+    def __init__(self, provider: LLMProvider) -> None:
+        self.provider = provider
+
+    async def answer(self, question: Question) -> str:
+        prompt = f"Answer using only this document: {question.document_title}\n{question.text}"
+        return await self.provider.generate(prompt)
+```
+
+Switching from OpenAI to a self-hosted Ollama model is now a change in one
+place - the **composition root**, the single function that wires the
+adapters together:
+
+```python
+def build_use_case(provider_name: str) -> AnswerQuestion:
+    if provider_name == "openai":
+        return AnswerQuestion(OpenAiAdapter())
+    if provider_name == "ollama":
+        return AnswerQuestion(OllamaAdapter())
+    raise ValueError(f"unknown provider: {provider_name}")
+```
+
+The composition root is the only place in the codebase allowed to know about
+every adapter. That is what makes it a single point of change rather than a
+scattered one.
+
+**The payoff is testability.** The core can be tested with a fake, with no
+network, no database and no API key:
+
+```python
+class StubProvider:
+    async def generate(self, prompt: str) -> str:
+        return "the answer"
+```
+
+That is the argument for hexagonal architecture, and it is worth saying out
+loud in an interview: *not* "it is cleaner", but "it lets me test the
+business rules in milliseconds, so I can run a hundred of them on every
+commit".
+
+**And it can be checked.** "The core does not know its adapters" is a claim
+you can verify with `inspect.getsource` and a list of forbidden names - the
+lab does exactly that - or with `import-linter` contracts in a real project.
+
+### 6.3 Clean architecture
+
+Clean architecture takes the same idea and organises the whole system around
+business rules. The dependency rule:
+
+> **Dependencies point inward.** Outer layers depend on inner abstractions.
+> The domain depends on nothing.
+
+```mermaid
+flowchart TB
+    subgraph Outer["Frameworks and Drivers"]
+        FW["FastAPI"]
+        PGD[("PostgreSQL")]
+        SDK["LLM SDK"]
+    end
+    subgraph Adapters["Interface Adapters"]
+        AD["Controllers"]
+        REPO["Repository implementations"]
+    end
+    subgraph UseCases["Application Use Cases"]
+        UC["UploadDocument and AnswerQuestion"]
+    end
+    subgraph Inner["Domain Rules"]
+        DR["Document and PermissionPolicy"]
+    end
+    Outer --> Adapters --> UseCases --> Inner
+```
+
+Compared with hexagonal, clean architecture is stricter and more explicit
+about the layers, and it draws the boundary around the *business rules*
+rather than around the *application*.
+
+### 6.4 Which one?
+
+| Architecture | Main purpose | Use it when |
+| --- | --- | --- |
+| Layered | Organise responsibilities | Small applications, or a starting point |
+| Hexagonal | Isolate the core from external systems | Anything that talks to more than one external system, or will |
+| Clean | Protect the business rules | Long-lived systems with complex domain rules and several teams |
+
+**They are not mutually exclusive.** A system can use layered folder
+organisation, hexagonal dependency rules, and a clean-architecture vocabulary
+for where each thing belongs. In practice most good Python systems do
+exactly that - and the honest answer in an interview is that the *names*
+matter less than the *boundary* you can state and defend:
+
+> "The rule I enforce is that the domain imports nothing from outside itself.
+> Whether we call that hexagonal or clean is vocabulary; the test is whether
+> the boundary survives a change of provider, of database, or of framework."
+
+---
+
+## 7. SOLID, applied
+
+SOLID is not a style guideline - it is five decisions about where coupling is
+allowed.
+
+| Principle | Meaning | Practical interpretation |
+| --- | --- | --- |
+| **S** - Single Responsibility | One reason to change | Extraction, storage and summarisation are three components |
+| **O** - Open/Closed | Open for extension, closed for modification | A new LLM provider is added, not edited in |
+| **L** - Liskov Substitution | Subtypes must be substitutable | Every storage adapter honours the same contract |
+| **I** - Interface Segregation | Prefer small interfaces | Separate read and write repository ports |
+| **D** - Dependency Inversion | Depend on abstractions | Inject an `LLMProvider`, not an `OpenAIClient` |
+
+### The violation
+
+```python
+class DocumentProcessor:
+    def process(self, file):
+        text = extract_text(file)          # extraction
+        vectors = embed(text)              # embedding
+        store_in_postgres(vectors)         # storage
+        send_notification(user)            # notification
+        summary = summarise(text)          # summarisation
+        return summary
+```
+
+Five reasons to change in one class. It cannot be tested without a database,
+an embedding provider, a notification service and a model. And every one of
+those dependencies is invisible in its signature.
+
+### The fix
+
+```python
+class DocumentProcessor:
+    def __init__(
+        self,
+        extractor: TextExtractor,
+        embedder: EmbeddingService,
+        repository: VectorRepository,
+        notifier: NotificationService,
+        summariser: Summariser,
+    ) -> None:
+        self.extractor = extractor
+        self.embedder = embedder
+        self.repository = repository
+        self.notifier = notifier
+        self.summariser = summariser
+
+    async def process(self, document: Document) -> ProcessingResult:
+        text = self.extractor.extract(document)
+        vectors = await self.embedder.embed(text)
+        await self.repository.replace(document.id, vectors)
+        summary = await self.summariser.summarise(text)
+        await self.notifier.notify(document.owner, summary)
+        return ProcessingResult(summary=summary, chunks=len(vectors))
+```
+
+Now every dependency is visible in the signature, every one can be faked, and
+the class has one reason to change: the *order* of the pipeline. Adding a
+sixth step is a new constructor argument, not an edit to five responsibilities.
+
+### SOLID at architectural scale
+
+SOLID is not only about classes - it is a set of rules about *components*:
+
+| Principle | At module scale | At service scale |
+| --- | --- | --- |
+| SRP | A module owns one business capability | A service owns one business capability |
+| OCP | New providers are new adapters | New capabilities are new services, not edits to old ones |
+| LSP | All adapters satisfy the port contract | Every service implements the same published interface |
+| ISP | Narrow ports - `DocumentReader`, `DocumentWriter` | Small, focused APIs; no god endpoints |
+| DIP | The composition root wires everything | The API gateway routes to interfaces, not to implementations |
+
+**Where SOLID stops being helpful.** Solid principles are not a licence to
+build an interface for everything. A `Protocol` with one implementation and no
+plausible second one is ceremony: it costs a file, an indirection, and a
+question at every call site ("is this an interface or a class?"). The test is
+not "is this SOLID" - it is "will this thing change for a reason I can name".
+
+Two rules of thumb that survive interviews:
+
+1. **Abstract at the boundary you know will move.** You know the LLM provider
+   might change. You do not know that your logger will.
+2. **Pay the abstraction cost where the change is likely, not where it is
+   theoretically possible.**
+
+---
+
+## 8. Architecture decision records
+
+A senior architect does not just make decisions - they make them *legible*.
+An **ADR** is a short document that records a decision and, more importantly,
+the reasoning, so that a future reader can tell whether the decision still
+holds.
+
+### The template
+
+Nygard's original form is six questions:
+
+1. What decision needs to be made?
+2. What options were considered?
+3. What criteria matter?
+4. What decision was selected?
+5. Why?
+6. What are the consequences and trade-offs?
+
+MADR adds status, date, and the ability to supersede an earlier decision.
+
+### A worked example
+
+```text
+ADR-001 · Accepted · 2026-12-10
+
+Context
+  The platform needs transactional metadata storage and semantic retrieval
+  over document chunks.
+
+Options considered
+  - PostgreSQL with pgvector
+  - MongoDB with vector search
+  - A dedicated vector database (Qdrant, for example)
+
+Decision
+  PostgreSQL with pgvector for the first implementation.
+
+Reasoning
+  - Relational metadata and vectors in one system
+  - The team already operates PostgreSQL
+  - One backup, one set of credentials, one thing to secure
+  - Real transactions across metadata and permissions
+  - The sizing says 1.1M chunks/year - about 6 GB of vectors, which is a
+    normal PostgreSQL box, not a distributed vector cluster
+
+Trade-offs
+  - A dedicated vector system may retrieve better at larger scale and has
+    richer filtering primitives; we accept that for now
+  - HNSW index memory and build time must be benchmarked at 5x the expected
+    volume before we commit to this for two years
+  - If we outgrow it, the vectors move to a dedicated store and the
+    repository port absorbs the change - which is why the port exists
+
+Revisit when
+  Chunk count passes 20M, or p95 retrieval exceeds 500 ms
+```
+
+Three things make this a good ADR rather than a note:
+
+- **It says why the rejected options were rejected.** "A dedicated vector
+  database is not selected because the sizing says 6 GB" is an argument.
+  "We do not need a vector database" is not.
+- **It names the trigger.** "Revisit when chunk count passes 20M" turns the
+  decision from a preference into a testable bet.
+- **It names the exit.** The vectors are behind a repository port, so
+  migrating is an adapter change - which is the whole point of the port.
+
+### When to write one
+
+Write an ADR when a decision is **expensive to reverse**, **contested**, or
+**load-bearing for other decisions**. That is roughly: your database, your
+message broker, your deployment model, your authentication approach, your
+service boundaries.
+
+Do not write one for "we are using FastAPI because we know it". The cost of
+an ADR is attention, and attention is the scarce resource.
+
+---
+
+## 9. The assignment
+
+### The case study
+
+A company wants a document intelligence platform for 5,000 employees.
+
+- Employees upload PDF, DOCX, XLSX and image files.
+- Users can search documents.
+- Users can ask questions using natural language.
+- AI generates document summaries.
+- Document processing can take up to 2 minutes.
+- Employees only access documents they are authorized to view.
+- 500 concurrent users.
+- Expected growth over the next two years.
+
+### The five questions
+
+**Q1 - Requirements.** Five functional requirements, five non-functional
+requirements.
+
+**Q2 - Architecture selection.** Monolith, microservices, or modular monolith
+with asynchronous workers? Why?
+
+**Q3 - Application architecture.** Layered, hexagonal or clean? Can you
+combine them?
+
+**Q4 - Component selection.** Backend API, document storage, metadata
+database, vector database, message broker, AI orchestration framework,
+authentication. Justify each.
+
+**Q5 - Trade-offs.** Two important trade-offs you anticipate.
+
+### A model answer
+
+This is what a senior-level answer looks like. Compare it with your own -
+not to copy it, but to see how much of it you could have produced on the day.
+
+#### Q1 - Requirements
+
+*Functional:*
+
+| # | Requirement |
+| --- | --- |
+| FR-1 | An employee can upload a PDF, DOCX, XLSX or image file of up to 50 MB, and receives a job id immediately |
+| FR-2 | An employee can search documents by keyword and see only documents they are authorized to view |
+| FR-3 | An employee can ask a question in natural language and receive an answer with citations to source documents |
+| FR-4 | The platform generates and stores a summary for every uploaded document |
+| FR-5 | An administrator can grant and revoke per-user and per-group access to a document |
+
+*Non-functional:*
+
+| # | Requirement | Why it is measurable |
+| --- | --- | --- |
+| NFR-1 | Search returns within 2 seconds at p95 with 500 concurrent users | Percentile and load, both explicit |
+| NFR-2 | A question is answered within 10 seconds at p95 | Same |
+| NFR-3 | 99.9% monthly availability, measured as the fraction of successful requests | An error budget |
+| NFR-4 | No uploaded document is lost; RPO 15 minutes, RTO 60 minutes | Recovery objectives |
+| NFR-5 | Every stored document is encrypted at rest and in transit, and every read is authorised against the user's permissions | Names a property and the check |
+| NFR-6 | Infrastructure spend stays under $2,000/month at current volume | A budget |
+
+A note on FR-5 and NFR-5: the functional requirement is *the capability*, the
+non-functional is *the property that must hold*. Keeping them separate is what
+lets you test one against the other.
+
+#### Q2 - Architecture selection
+
+**Modular monolith with asynchronous workers.**
+
+The reasoning is the sizing, not the fashion:
+
+- At 2.67 peak requests per second, a single well-sized application with
+  horizontal scaling handles the request path comfortably. Microservices would
+  not be more scalable here; they would add network calls, distributed
+  transactions and duplicated fixed cost to a system whose variable cost is
+  $152 a month.
+- The one genuinely asynchronous workload - extraction, embedding,
+  summarisation - is separated behind a queue, which is where the scaling
+  requirement actually lives. That is a worker pool, not a service boundary.
+- The team is small enough that three services would mean three on-call
+  rotations. The operational tax is paid immediately; the benefit is not.
+- The modules are separate with enforced boundaries, so extraction into real
+  services later is a deployment change rather than a rewrite.
+
+What would change the answer: if two teams were to own the ingestion and
+query paths separately and deploy on different schedules, independent
+deployment would become worth the tax.
+
+#### Q3 - Application architecture
+
+**Hexagonal, inside a clean-architecture vocabulary.**
+
+- **Ports in the domain:** `DocumentRepository`, `VectorStore`, `LLMProvider`,
+  `ObjectStorage`, `AuthorizationPolicy`.
+- **Adapters outside:** PostgreSQL, pgvector, S3, the model SDK, OIDC.
+- **Use cases in the application layer:** `UploadDocument`, `AnswerQuestion`,
+  `GenerateSummary`.
+- **FastAPI routes in the outermost layer:** parse, call a use case, shape the
+  response. No business rules.
+
+The three combine naturally: layered folders *organise* the code, hexagonal
+ports *invert* the dependencies, clean architecture *names* the boundaries and
+puts the business rules in the middle. The rule I would enforce in CI is that
+the domain imports nothing from outside itself.
+
+#### Q4 - Component selection
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| Backend API | FastAPI + Uvicorn, deployed on ECS Fargate or Kubernetes | Async by default, typed, cheap to run, and the team knows it |
+| Document storage | S3 (or equivalent object storage), versioned | Files are large, immutable, and cheap; versioning gives the "no document lost" property |
+| Metadata database | PostgreSQL | Relational data - users, permissions, document metadata, audit - with real transactions |
+| Vector database | pgvector in the same PostgreSQL | 1.1M chunks/year is about 6 GB. One system to secure, back up and watch. Revisit past 20M chunks |
+| Message broker | SQS (standard) for the ingestion queue | Managed, no cluster to run, and the workload is a work queue rather than an event log. Kafka only if we need replay or ordering |
+| AI orchestration | LangGraph, with the model call behind the `LLMProvider` port | The graph earns its place if the flow needs retries, checkpoints or human review; the port means we can fall back to a plain chain, or to a different provider, without touching the use cases |
+| Authentication | OIDC (Entra ID or the company's IdP) + JWT verification at the edge | Offloads password, MFA and lifecycle to a system that already does it |
+| Authorization | PostgreSQL row-level security plus an explicit permission filter in the retrieval query | Document-level access must be part of the query, not a filter applied afterwards |
+
+The authorisation row is the one people skip, so it is worth being able to
+justify: if you retrieve the top 10 chunks and *then* remove the ones the
+user cannot see, you return three results and leak the existence of seven.
+The permission filter has to be inside the retrieval query.
+
+Two details that would come up in the review:
+
+**Row-level security as the second line of defence.** The application filters
+by permission, and the database refuses to return a row the user may not see
+even if the application has a bug:
+
+```sql
+CREATE POLICY document_access ON documents
+USING (
+    tenant_id = current_setting('app.tenant_id')::uuid
+    AND (
+        owner_id = current_setting('app.user_id')::uuid
+        OR current_setting('app.role') IN ('admin', 'legal')
+    )
+);
+```
+
+**The graph needs durable checkpoints.** A document can take two minutes to
+process, so the LangGraph run must survive a worker restart. LangGraph's
+durability modes cover this: `sync` writes a checkpoint before the next step
+starts, `async` writes while the next step runs, and `exit` only writes when
+the run finishes. The ingestion graph uses `sync` - a two-minute run that
+loses its state on a crash is a document that never finishes processing.
+
+#### Q5 - Two trade-offs
+
+**Trade-off 1 - pgvector now, a dedicated vector store later.** One database
+means simpler operations, one backup, one set of credentials, and real
+transactions between permissions and chunks. The cost is that we are betting
+the retrieval performance requirement on a benchmark we have not run yet.
+pgvector's HNSW index has a memory cost and a build time that only show up at
+scale, so the plan is to benchmark at 5x the expected two-year volume and
+revisit the ADR at 20M chunks. Mitigation: everything goes through a
+`VectorStore` port, so the migration is an adapter.
+
+**Trade-off 2 - Modularity without the network.** The modular monolith gives
+us the *shape* of services - clear boundaries, no shared database tables
+across modules - without paying the distributed systems tax. The cost is that
+until we actually extract a service, a cross-module change still means one
+deployment. That is a real constraint: if the ingestion path needs to ship a
+hotfix at 2am without waiting for the API release cycle, the modular monolith
+is the wrong answer, and the first extraction should be the ingestion path
+specifically.
+
+#### Rubric for your own answer
+
+Score yourself 0-3 on each, honestly:
+
+| Area | 0 | 1 | 2 | 3 |
+| --- | --- | --- | --- | --- |
+| Requirements | Vague | Some measurable | All measurable | Measurable and tied to a design decision |
+| Architecture choice | Asserted | Justified by principle | Justified by numbers | Justified by numbers, with the condition that would change it |
+| Application architecture | Named | Explained | Explained with the dependency rule | Explained with the rule and how it is enforced |
+| Component choices | Listed | Justified | Justified with a rejected alternative | Justified with a rejected alternative and a revisit trigger |
+| Trade-offs | None | One | Two, both real | Two, both with mitigations and exit conditions |
+
+Anything at 0 or 1 is where to spend tomorrow.
+
+---
+
+## 10. The interview round
+
+### The question
+
+> You are appointed as a Solution Architect at a company. The company
+> currently has a monolithic Python application with 30 modules. The CTO asks
+> you to migrate the entire application to microservices because they believe
+> microservices are more scalable.
+>
+> Would you recommend this migration? Why or why not?
+
+### What a strong answer contains
+
+| Element | Why it is there |
+| --- | --- |
+| Reframes rather than answering yes/no | The question contains a false premise - that microservices *are* more scalable. Correct it gently and move on |
+| Names what to investigate first | Proves you would find out rather than assume |
+| Lists decision factors | Shows the decision is made on evidence |
+| Recommends something concrete | An architect who only asks questions has not done the job |
+| Gives a migration plan | The CTO asked for a migration; give him a safer one |
+| Defines success metrics | Otherwise nobody will know whether it worked |
+
+### What to investigate first
+
+1. **The deployment bottleneck.** How often do you deploy? How long does the
+   pipeline take? How many releases are queued? If the answer is "daily, five
+   minutes", deployment independence is not the problem.
+2. **The scaling profile.** Which module actually needs more capacity? Measure
+   CPU, memory and latency per module. If it is all the same, independent
+   scaling buys nothing.
+3. **The team topology.** How many teams, how are they organised, do they
+   release together? Microservices map to teams; one team does not need them.
+4. **The coupling.** Which of the 30 modules actually change together? High
+   coupling is a *modelling* problem, and splitting a tightly coupled domain
+   into services produces distributed monoliths - network calls with the
+   latency of a function call and none of the safety.
+5. **The operational maturity.** Is there CI/CD, monitoring, tracing, an
+   on-call rotation? Microservices multiply the number of things that page
+   someone at 3am.
+6. **The incident history.** What broke last year, and why? The pain you are
+   solving should be named.
+
+### The factors that decide it
+
+| Pushes towards services | Pushes towards a modular monolith |
+| --- | --- |
+| Several teams, one release train | One team, or teams that release together |
+| A module with a genuinely different scaling profile | Uniform load across modules |
+| Unstable boundaries - the domain keeps changing | Stable, well-understood domain |
+| Platform team exists to own the operations | No dedicated operations capacity |
+| Independent deployment is a measured bottleneck | Deployment is not the pain |
+
+### The recommendation
+
+> "I would not recommend migrating the whole application to microservices
+> now. I would recommend a modular monolith with enforced module boundaries,
+> and I would extract one service at a time, starting with the module that
+> has the strongest evidence behind it. Microservices are a way to buy
+> independent deployment and independent scaling - and neither is currently a
+> measured problem for us, so right now we would be paying the distributed
+> systems tax for a benefit nobody has quantified."
+
+Then the specifics: which module, and why.
+
+### The migration plan
+
+1. **Make the boundaries real before making them networked.** Enforce module
+   boundaries in the monolith with an import check in CI. The modules that
+   survive that check are the candidates for extraction; the ones that do not
+   are the ones that were actually one thing.
+2. **Pick the first extraction deliberately.** Good candidates: a module with a
+   different scaling profile, a module with a slow external dependency, a
+   module with a clear interface, or a module another team already owns.
+   The strangler pattern puts the new service in front of the old code and
+   routes a slice of traffic to it.
+3. **Give the extracted service its own data.** A service that shares a
+   database with the monolith has not been extracted, it has been
+   distributed - you have added a network call and kept the coupling.
+4. **Do not distribute a transaction.** Move the data with the boundary so
+   that the write stays local.
+5. **Measure before and after.** Deployment frequency, lead time, incident
+   count, and cost. If the numbers do not move, stop - and write the ADR
+   that says so.
+
+### The 60-second version
+
+If the interviewer wants it short:
+
+> "Not yet, and not all at once. Microservices buy independent deployment and
+> independent scaling, so the first thing I would check is whether either is
+> actually a measured problem - how often you deploy, how long the pipeline
+> takes, which module needs more capacity, and how many teams you have. One
+> team and one release train does not need a service boundary; it needs
+> enforced module boundaries inside the monolith, which is much cheaper and
+> reversible.
+>
+> If the evidence points that way, I would extract one capability at a time
+> with the strangler pattern, give it its own data, and measure deployment
+> frequency and incident rate before and after. I would not migrate 30
+> modules - I would migrate the one that the evidence names."
+
+### Common traps
+
+| Trap | Why it costs you marks |
+| --- | --- |
+| Answering "yes" or "no" immediately | The question is not a yes/no question; the marks are in the reasoning |
+| Agreeing that microservices are more scalable | The premise is wrong in general - they are more *independently* scalable |
+| "It depends" with no dependency named | You have not thought about it |
+| No migration plan | The CTO asked for a migration; give him a safe one |
+| No success metrics | Nobody can tell whether it worked |
+| Talking only about technology | The question is about a decision, not a stack |
+
+### Questions to ask back
+
+An architect who asks questions is doing the job. A few worth having ready:
+
+- How many teams are on this, and how do they release today?
+- What did the last incident cost us?
+- What does the infrastructure bill look like now?
+- If we do nothing for a year, what hurts most?
+- What is the deadline, and what is driving it?
+
+### Four more interview questions
+
+| # | Question | What a strong answer contains |
+| --- | --- | --- |
+| 1 | How would you decide between SQL and a document store for a new service? | Criteria before options: query shape, transaction needs, growth pattern, existing operational skills, and the cost of a second datastore to run |
+| 2 | Explain the CAP theorem to a product manager | Not the theorem - the trade-off: under a network partition you choose consistency or availability, and you say which, for which operation, and what the product consequence is |
+| 3 | How do you handle a third-party API that is slow or down? | Timeout, circuit breaker, retry with backoff and jitter, a cached or degraded response, and the user-visible behaviour of each |
+| 4 | Your service is slow in production. What now? | Measure before changing anything: percentiles per endpoint, a trace, a dependency hypothesis, then a fix and a regression test |
+
+---
+
+## 11. Self-assessment
+
+Ten questions. Answers at the bottom of each option - no, that does not work
+in HTML. The quiz below checks itself.
+
+<div class="quiz" data-answers="b,b,c,b,c,b,c,c,b,b,c">
+	<fieldset class="quiz__q">
+		<legend><strong>Q1.</strong> Which of these is a functional requirement?</legend>
+		<label><input type="radio" name="q1" value="a"> Search returns within 2 seconds at p95</label>
+		<label><input type="radio" name="q1" value="b"> Employees can upload PDF and DOCX files</label>
+		<label><input type="radio" name="q1" value="c"> The platform is scalable</label>
+		<label><input type="radio" name="q1" value="d"> The system recovers from a single component failure</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q2.</strong> Why is "the system must be fast" a problem?</legend>
+		<label><input type="radio" name="q2" value="a"> It is too vague to be a requirement at all</label>
+		<label><input type="radio" name="q2" value="b"> It cannot be tested, sized or traded off against cost</label>
+		<label><input type="radio" name="q2" value="c"> Fast systems are always expensive</label>
+		<label><input type="radio" name="q2" value="d"> It should be a functional requirement instead</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q3.</strong> Which requirement is already measurable?</legend>
+		<label><input type="radio" name="q3" value="a"> The system should be reliable</label>
+		<label><input type="radio" name="q3" value="b"> The system must be secure</label>
+		<label><input type="radio" name="q3" value="c"> The platform is available 99.9% of the time each month</label>
+		<label><input type="radio" name="q3" value="d"> The system should handle growth</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q4.</strong> Why does document processing go on a queue instead of inside the upload request?</legend>
+		<label><input type="radio" name="q4" value="a"> Because HTTP cannot do long work</label>
+		<label><input type="radio" name="q4" value="b"> Because processing takes up to 2 minutes, which is longer than a sensible request, and the work can then retry and scale on its own</label>
+		<label><input type="radio" name="q4" value="c"> Because queues are cheaper than threads</label>
+		<label><input type="radio" name="q4" value="d"> Because FastAPI does not support file processing</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q5.</strong> Which statement about microservices is accurate?</legend>
+		<label><input type="radio" name="q5" value="a"> They are always more scalable than a monolith</label>
+		<label><input type="radio" name="q5" value="b"> They remove network failures from the design</label>
+		<label><input type="radio" name="q5" value="c"> They replace in-process calls with network calls, and every one of those can fail</label>
+		<label><input type="radio" name="q5" value="d"> They need no operational tooling</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q6.</strong> In hexagonal architecture, what is a port?</legend>
+		<label><input type="radio" name="q6" value="a"> A TCP port on a server</label>
+		<label><input type="radio" name="q6" value="b"> An interface owned by the core and implemented by adapters outside it</label>
+		<label><input type="radio" name="q6" value="c"> An HTTP endpoint</label>
+		<label><input type="radio" name="q6" value="d"> A database connection pool</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q7.</strong> Which dependency direction is correct?</legend>
+		<label><input type="radio" name="q7" value="a"> The domain imports the infrastructure</label>
+		<label><input type="radio" name="q7" value="b"> The application imports the infrastructure</label>
+		<label><input type="radio" name="q7" value="c"> The infrastructure imports the application and the domain</label>
+		<label><input type="radio" name="q7" value="d"> Everything imports the API layer</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q8.</strong> Which principle says a subtype must be usable wherever its parent type is expected?</legend>
+		<label><input type="radio" name="q8" value="a"> Single Responsibility</label>
+		<label><input type="radio" name="q8" value="b"> Open/Closed</label>
+		<label><input type="radio" name="q8" value="c"> Liskov Substitution</label>
+		<label><input type="radio" name="q8" value="d"> Interface Segregation</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q9.</strong> What is the main value of an ADR?</legend>
+		<label><input type="radio" name="q9" value="a"> It proves the decision turned out to be correct</label>
+		<label><input type="radio" name="q9" value="b"> It records the options, the reasoning and the consequences, so the decision can be revisited</label>
+		<label><input type="radio" name="q9" value="c"> It stops anyone from changing the decision</label>
+		<label><input type="radio" name="q9" value="d"> Auditors require one for every change</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q10.</strong> In the sizing lab, which number justified the queue and the worker pool?</legend>
+		<label><input type="radio" name="q10" value="a"> 500 concurrent users</label>
+		<label><input type="radio" name="q10" value="b"> 2.67 requests per second at the burst peak</label>
+		<label><input type="radio" name="q10" value="c"> 80 minutes of processing in the peak hour, where only 60 exist</label>
+		<label><input type="radio" name="q10" value="d"> 1,095,000 chunks per year</label>
+	</fieldset>
+	<div class="quiz__bar">
+		<button type="button" class="quiz__check">Check my answers</button>
+		<span class="quiz__count" aria-live="polite">0/10 answered</span>
+	</div>
+	<p class="quiz__score" aria-live="polite" hidden></p>
+</div>
+
+<script>
+	(() => {
+		const quiz = document.querySelector('.quiz');
+		if (!quiz) return;
+		const answers = quiz.dataset.answers.split(',');
+		const questions = [...quiz.querySelectorAll('.quiz__q')];
+		const count = quiz.querySelector('.quiz__count');
+		const score = quiz.querySelector('.quiz__score');
+		const updateCount = () => {
+			const answered = questions.filter((q) => q.querySelector('input:checked')).length;
+			count.textContent = `${answered}/${questions.length} answered`;
+		};
+		quiz.addEventListener('change', updateCount);
+		quiz.querySelector('.quiz__check').addEventListener('click', () => {
+			let correct = 0;
+			questions.forEach((q, i) => {
+				const picked = q.querySelector('input:checked');
+				const ok = picked !== null && picked.value === answers[i];
+				if (ok) correct += 1;
+				q.dataset.result = picked ? (ok ? 'correct' : 'wrong') : 'unanswered';
+			});
+			score.hidden = false;
+			score.textContent = `${correct}/${questions.length} correct. The answers are explained below.`;
+		});
+		updateCount();
+	})();
+</script>
+
+**The answers.**
+
+1. **B** - uploading documents is a capability, so it is functional. The other
+   three describe qualities.
+2. **B** - "fast" cannot be tested, sized or traded off. Note that it is not
+   *vague* in the sense of being unclear - it is vague in the specific sense
+   of carrying no target.
+3. **C** - 99.9% of the time each month is a number, a unit and a condition.
+   "Reliable", "secure" and "handle growth" are none of those.
+4. **B** - two minutes is longer than a sensible HTTP request, so the client
+   times out and retries, and the document gets processed twice. The queue
+   also lets the work scale and retry independently.
+5. **C** - this is the distributed systems tax. Microservices do not remove
+   failure; they move it from a stack trace into a network.
+6. **B** - the port is owned by the core and implemented outside it. The whole
+   point is that the core does not know which implementation it got.
+7. **C** - dependencies point inward. The infrastructure knows about the
+   application and the domain; neither knows about the infrastructure.
+8. **C** - Liskov Substitution. If an adapter cannot honour the contract, it
+   is not a valid adapter - the `BrokenAdapter` in [the labs](/system-design/02-day-1-labs/#4-ports-and-dependency-rules) shows what that looks like.
+9. **B** - an ADR records the reasoning so the decision can be revisited. It
+   is not proof, and it is not a lock.
+10. **C** - 80 minutes of processing in a 60-minute peak hour is the
+    constraint that forces a queue and a worker pool. 500 concurrent users
+    and 2.67 requests per second argue *against* microservices.
+
+---
+
+## 12. What to take away
+
+- **A solution architect starts with the problem.** The technology is the last
+  step, and choosing it first is how you end up defending a decision you never
+  made.
+- **A non-functional requirement is a number, a unit and a condition.** If you
+  cannot write it that way, you do not understand it well enough to design for
+  it.
+- **Every requirement maps to a decision.** "Two minutes per document" is why
+  there is a queue; "500 concurrent users" is why there is a connection pool.
+- **The numbers decide the architecture.** 2.67 requests per second and $152 a
+  month of tokens do not justify microservices. 80 minutes of work in a
+  60-minute peak hour does justify a worker pool.
+- **Monolith, modular monolith and microservices are answers to different
+  questions.** Ask which question is actually being asked.
+- **Ports and adapters are about testability.** The core imports nothing, so
+  the business rules are tested in milliseconds - and the boundary can be
+  checked in CI.
+- **Every decision has a cost, and the cost is what you say out loud.** "I
+  chose pgvector because the sizing says 6 GB, and I will revisit at 20M
+  chunks" is a complete answer.
+
+### Tomorrow - Day 2
+
+Domain modelling and use cases: turning the requirements catalogue into a
+model the business recognises, and writing use cases that are worth testing.
+
+---
+
+**Continue:** [Day 1 labs](/system-design/02-day-1-labs/) - the requirements
+lint, the sizing arithmetic, the weighted decision matrix, and the hexagonal
+boundary check, with the full scripts and their real output.
