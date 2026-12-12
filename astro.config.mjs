@@ -52,47 +52,58 @@ export default defineConfig({
 			{ label: 'All articles', link: '/articles/' },
 				{
 					label: 'Python Engineering',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'python' } }],
 				},
 
 				{
 					label: 'Machine Learning',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'ml' } }],
 				},
 				{
 					label: 'LLMs & Transformers',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'llms' } }],
 				},
 				{
 					label: 'LangChain',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'langchain' } }],
 				},
 				{
 					label: 'LangGraph',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'langgraph' } }],
 				},
 				{
 					label: 'RAG & Vector Databases',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'rag' } }],
 				},
 				{
 					label: 'Agentic AI & MCP',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'agents' } }],
 				},
 				{
 					label: 'Kubernetes',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'kubernetes' } }],
 				},
 				{
 					label: 'Helm',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'helm' } }],
 				},
 				{
 					label: 'System Design',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'system-design' } }],
 				},
 				{
 					label: 'Mathematics for AI',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'math' } }],
 				},
 			],
