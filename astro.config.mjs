@@ -33,8 +33,8 @@ export default defineConfig({
 	integrations: [
 		mermaid(),
 		starlight({
-			title: 'Engineering Notes',
-			description: 'Exploring software engineering, AI and distributed systems',
+			title: 'Still Compiling',
+			description: 'Notes on software engineering, AI, and distributed systems — measured, runnable, still compiling.',
 			customCss: ['katex/dist/katex.min.css', './src/styles/quiz.css'],
 			social: [
 				{

@@ -1,6 +1,6 @@
 ---
 title: "Day 2: System Design Fundamentals"
-description: Scaling, load balancing, caching, API gateways, rate limiting, synchronous versus asynchronous processing, database bottlenecks and capacity estimation
+description: Scaling, load balancing, caching, API gateways, rate limiting, synchronous versus asynchronous processing, database bottlenecks, capacity estimation, and the references to revise from
 date: 2026-12-10
 sidebar:
   order: 5
@@ -8,19 +8,36 @@ sidebar:
 
 # Day 2: System Design Fundamentals
 
-> **Audience:** A Python developer who has shipped features and now has to answer when the feature is not enough.
+> **Audience:** A Python developer who has shipped features and now has to answer when the feature is not enough. Senior / Solution Architect level, Day 2 of 20.
 >
 > **Time:** about eight hours. **Lab:** four scripts in `course/23_system_design/` - see [the labs](/system-design/04-day-2-labs/).
 
 Part of [the 20-Day Architecture Sprint](/system-design/00-course-map/).
 
-Yesterday was about turning requirements into decisions. Today is about what
-happens when the decision meets reality: a hundred users become a hundred
-thousand, and the shape of the system has to change with them.
+Yesterday was about turning requirements into decisions: understanding
+business requirements, defining NFRs, selecting architectural styles and
+documenting architectural decisions. Today is about what happens when the
+decision meets reality: a hundred users become a hundred thousand, and the
+shape of the system has to change with them.
+
+**Today's objective:** learn how to design systems that can handle millions of
+users, large volumes of data, traffic spikes and component failures.
 
 At your level, an interviewer will not ask "what is a load balancer". They
 will describe a system under stress and ask what you do about it, in order,
-and why.
+and why - where the component belongs, why it is needed, what alternatives
+exist, and what happens when it fails.
+
+**By the end of today, you should be able to:**
+
+1. Design scalable application architectures.
+2. Understand horizontal and vertical scaling.
+3. Explain load balancing and its algorithms.
+4. Understand caching strategies and cache invalidation.
+5. Design API gateways and rate limiters.
+6. Understand synchronous versus asynchronous communication.
+7. Identify database bottlenecks.
+8. Estimate system capacity using basic calculations.
 
 ---
 
@@ -40,6 +57,7 @@ and why.
 12. [The interview round](#12-the-interview-round)
 13. [Self-assessment](#13-self-assessment)
 14. [What to take away](#14-what-to-take-away)
+15. [Revision resources](#15-revision-resources)
 
 ---
 
@@ -83,7 +101,13 @@ That order is the answer to the interview question at the end of this page.
 
 ### Vertical - scale up
 
-Give the existing machine more CPU, more memory, more disk.
+Give the existing machine more CPU, more memory, more disk. Vertical scaling
+means increasing the resources of an existing machine.
+
+```text
+before     4 CPU    16 GB RAM
+after     32 CPU   128 GB RAM
+```
 
 | Advantages | Disadvantages |
 | --- | --- |
@@ -148,24 +172,282 @@ sentence to have ready is:
 
 ## 3. Load balancing
 
+Now imagine you have five FastAPI instances. How will incoming requests be
+distributed across them? You need a load balancer: a load balancer distributes
+incoming traffic across multiple backend servers.
+
+```mermaid
+flowchart TB
+    Internet["Internet"] --> LB["Load balancer"]
+    LB --> API1["API-1"]
+    LB --> API2["API-2"]
+    LB --> API3["API-3"]
+```
+
 ### Layer 4 versus layer 7
 
-| | Layer 4 | Layer 7 |
+The primary difference between **Layer 4 (L4) and Layer 7 (L7) load balancing**
+is the network layer at which the load balancer operates and the information it
+uses to make routing decisions.
+
+- **Layer 4:** Routes traffic based on network and transport-layer information,
+  such as IP addresses and TCP/UDP ports.
+- **Layer 7:** Routes traffic based on application-layer information, such as
+  HTTP URLs, headers, cookies, and hostnames.
+
+#### Layer 4 load balancing (transport layer)
+
+TCP / UDP
+
+Layer 4 load balancing operates at the transport layer of the OSI model.
+
+It primarily looks at:
+
+- Source IP address
+- Destination IP address
+- Source port
+- Destination port
+- TCP or UDP protocol
+
+It does not need to understand HTTP requests, URLs, or application content.
+
+**Example architecture:**
+
+```text
+Client (10.0.0.10)
+       |
+       v
+L4 Load Balancer (TCP :443)
+       |
+       +----> Server 1
+       |
+       +----> Server 2
+       |
+       +----> Server 3
+```
+
+Traffic is distributed across backend servers.
+
+Suppose your application has three backend servers:
+
+- Server 1: `192.168.1.10`
+- Server 2: `192.168.1.11`
+- Server 3: `192.168.1.12`
+
+A client establishes a TCP connection to port 443.
+
+The L4 load balancer decides which backend server should receive that
+connection.
+
+It might use:
+
+- Round Robin
+- Least Connections
+- Hash based on source IP
+
+It does not need to know whether the client is requesting `/login` or
+`/products`.
+
+**Common examples:**
+
+- AWS Network Load Balancer (NLB)
+- HAProxy in TCP mode
+- Linux IPVS
+
+#### Layer 7 load balancing (application layer)
+
+HTTP / HTTPS / gRPC
+
+Layer 7 load balancing operates at the application layer.
+
+It understands application protocols such as HTTP and can inspect request
+information.
+
+It can look at:
+
+- HTTP URL/path
+- HTTP headers
+- Hostname
+- Cookies
+- HTTP method (GET, POST, PUT)
+- Other application-level attributes
+
+**Example architecture:**
+
+Imagine you have a microservices application.
+
+```text
+Client
+   |
+   v
+L7 Load Balancer (HTTP inspection)
+   |
+   +---- /users/*   ---> User Service
+   |
+   +---- /orders/*  ---> Order Service
+```
+
+Suppose the client makes these requests:
+
+| HTTP request    | Destination     |
+| --------------- | --------------- |
+| GET /users/123  | User Service    |
+| GET /orders/456 | Order Service   |
+| POST /payments  | Payment Service |
+| GET /products   | Product Service |
+
+The L7 load balancer inspects the URL and routes the request to the
+appropriate microservice.
+
+This is something a basic L4 load balancer cannot do.
+
+**Common examples:**
+
+- AWS Application Load Balancer (ALB)
+- NGINX in HTTP mode
+- HAProxy in HTTP mode
+- Kubernetes Ingress Controllers
+
+#### Side-by-side comparison
+
+| Feature | Layer 4 | Layer 7 |
 | --- | --- | --- |
+| OSI layer | Transport | Application |
+| Protocols | TCP, UDP | HTTP, HTTPS, gRPC |
 | Sees | TCP connections | HTTP requests |
-| Routes on | IP address, port | URL path, host, header, cookie |
+| Routing based on | IP address, port, protocol | URL path, headers, cookies, hostname, HTTP method |
+| Understands HTTP? | No | Yes |
+| TLS / SSL termination | Passthrough or terminated; not typically | Terminated at the balancer |
+| Path-based routing | No | Yes |
+| Content-based routing | No | Yes |
+| Performance overhead | Generally lower | Generally higher |
 | Cost per request | Low | Higher - the connection is parsed |
-| TLS | Passthrough or terminated | Terminated at the balancer |
-| Can it route by path? | No | Yes |
+| Complexity | Lower | Higher |
 
 Layer 7 is what makes an API gateway possible, because routing by path is
 the whole point:
 
 ```text
+api.example.com/users      ->  user service
 api.example.com/documents  ->  document service
 api.example.com/reports     ->  reporting service
 api.example.com/ask        ->  the AI service
 ```
+
+Routing by hostname and path like this is especially useful when you have
+multiple services.
+
+#### Practical example with Kubernetes
+
+This is particularly important when designing Kubernetes production
+deployments.
+
+Imagine you deploy three services:
+
+- `user-service`
+- `order-service`
+- `payment-service`
+
+You could expose them using an L4 load balancer or an L7 load balancer.
+
+**Option A: L4**
+
+```text
+External L4 Load Balancer
+           |
+           v
+Kubernetes Service (LoadBalancer)
+           |
+           v
+Application Pods
+```
+
+The external load balancer forwards TCP traffic to the Kubernetes Service.
+
+**Option B: L7**
+
+```text
+External Load Balancer
+           |
+           v
+Ingress Controller (NGINX / Traefik)
+           |
+           +---- User Service
+           |
+           +---- Order Service
+           |
+           +---- Payment Service
+```
+
+The Ingress Controller can inspect HTTP requests and route them to different
+Kubernetes Services.
+
+For example:
+
+```yaml
+rules:
+  - host: myapp.example.com
+    http:
+      paths:
+        - path: /users
+          backend:
+            service:
+              name: user-service
+
+        - path: /orders
+          backend:
+            service:
+              name: order-service
+```
+
+*This is an illustrative routing fragment; a complete Kubernetes Ingress
+manifest also needs API version, metadata, and other required fields.*
+
+#### When should you use which?
+
+| Scenario | Preferred choice |
+| --- | --- |
+| High-throughput TCP traffic | L4 |
+| UDP-based applications | L4 |
+| Microservices with URL-based routing | L7 |
+| Host-based routing | L7 |
+| HTTP header-based routing | L7 |
+| TLS termination at load balancer | L7 |
+| Simple TCP connection distribution | L4 |
+
+**One important interview point:**
+
+Layer 4 and Layer 7 load balancing are not mutually exclusive. You can
+combine them.
+
+For example:
+
+```text
+Internet
+   |
+   v
+L4 Load Balancer
+   |
+   v
+L7 Load Balancer (NGINX)
+   |
+   +---- /users   ---> User Service
+   |
+   +---- /orders  ---> Order Service
+   |
+   +---- /payment ---> Payment Service
+```
+
+The L4 load balancer handles TCP-level distribution, while the L7 load
+balancer handles application-level routing.
+
+> **My recommendation:** Since you're learning Kubernetes and production-level
+> deployments, understand how an L4 load balancer, L7 reverse proxy, Kubernetes
+> Service, and Ingress Controller work together. This is a very common system
+> design and DevOps interview topic.
+
+The three Layer 4 / Layer 7 knowledge-check questions are included in the
+[self-assessment](#13-self-assessment) below (Q11-Q13).
 
 ### The algorithms
 
@@ -187,7 +469,22 @@ are different sizes** - but two of the failures are worth knowing:
   currently fastest, which is usually the biggest one, and can overload it.
   It optimises latency per request, not fairness.
 
+The example the original Day 2 notes use:
+
+| Server | Capacity |
+| --- | --- |
+| API-1 | 2 CPU |
+| API-2 | 4 CPU |
+| API-3 | 8 CPU |
+
+Would ordinary Round Robin be ideal here? Not necessarily. Weighted Round
+Robin might distribute requests proportionally to capacity - assuming
+comparable request costs, which is the assumption worth stating out loud.
+
 ### Health checks
+
+A load balancer should not route requests to unhealthy servers. That is what
+the probes are for:
 
 ```text
 GET /health/live     is the process alive?
@@ -203,6 +500,12 @@ simultaneously and turn a small outage into a total one.
 
 **Liveness checks the process. Readiness checks the ability to serve.**
 Nothing else.
+
+This distinction becomes particularly important in Kubernetes, which the
+original Day 2 notes schedule for Day 12. The current
+[course map](/system-design/00-course-map/) lists Containers and Kubernetes on
+Day 13, so treat the day number as approximate - the distinction itself is
+not.
 
 ### What happens when an instance crashes
 
@@ -223,6 +526,36 @@ elsewhere. Two things make this smooth instead of painful:
 
 Caching is the cheapest performance win there is, and the most expensive
 mistake.
+
+It is also one of the most important techniques for improving application
+performance. Say your API runs this query:
+
+```sql
+SELECT *
+FROM documents
+WHERE tenant_id = 100;
+```
+
+The same query is executed 10,000 times per minute. Do you really need to hit
+PostgreSQL for every request? Not necessarily. You can cache frequently
+accessed data.
+
+```mermaid
+flowchart TB
+    Client["Client"] --> API["FastAPI"]
+    API --> Redis[("Redis")]
+    Redis --> PG[("PostgreSQL")]
+```
+
+When a request arrives:
+
+1. Check Redis.
+2. If data exists, return it.
+3. If data doesn't exist, query PostgreSQL.
+4. Store the result in Redis.
+5. Return the result.
+
+That is the **cache-aside pattern**.
 
 ### The patterns
 
@@ -281,6 +614,10 @@ await redis.set("document:123", document.model_dump_json(), ex=300)
 await redis.delete("document:123")   # after the write, if the value changed
 ```
 
+Here the entry expires after five minutes. But TTL alone may not be enough
+for data requiring strict freshness, which is why the invalidation above is
+there.
+
 ### The three failures
 
 These have standard names and standard fixes. Knowing the names is most of
@@ -310,6 +647,10 @@ cached, so every request reaches the database - and a client that asks for
 **Avalanche.** A thousand keys written together with the same TTL all expire
 together, and the database gets a thousand simultaneous misses. The fix is
 **TTL jitter** - one random number per entry.
+
+The full set of answers to the three failures, in one list: **request
+coalescing or single-flight, negative caching, TTL jitter, prewarming, and
+distributed locks where appropriate.**
 
 The lab reproduces all three, and the numbers are stark: 200 rebuilds become
 1, 500 database calls become 1, and a 1,000-request spike becomes 534
@@ -342,6 +683,20 @@ be a decision, not an accident.
 Ten services, each of which would otherwise implement authentication,
 rate limiting, logging and versioning.
 
+More precisely: imagine you have 10 different microservices, and each one
+needs to handle authentication, authorization, rate limiting, request logging,
+routing and API versioning. Should every service implement all of these
+things independently? Usually, no. This is where an API gateway becomes
+useful - it acts as the entry point for client requests.
+
+```mermaid
+flowchart TB
+    Client["Client"] --> GW["API Gateway"]
+    GW --> Users["User Service"]
+    GW --> Docs["Document Service"]
+    GW --> Search["Search Service"]
+```
+
 ### Responsibilities
 
 | Responsibility | What it does |
@@ -367,6 +722,9 @@ different jobs rather than competing products.
 | Purpose | Distribute traffic across instances | Forward traffic to a named upstream | Manage the API surface |
 | Layer | L4 or L7 | Usually L7 | L7 |
 | Knows about services? | No - instances | Yes | Yes, and it owns policies |
+| Routes to | Healthy instances | A named upstream | Services, and applies policies |
+| Health checks | May have them | Sometimes | Sometimes |
+| Authentication, rate limiting, transformation | No | Sometimes | May include all three |
 | Typical questions | "Which instance?" | "Where does this go?" | "Who is allowed, how often, and in what shape?" |
 
 They coexist:
@@ -379,6 +737,9 @@ flowchart TB
     LB --> API2["API 2"]
     LB --> API3["API 3"]
 ```
+
+The actual arrangement depends on the infrastructure and the gateway product -
+some gateways do their own load balancing, and some sit behind one.
 
 **And the senior-level caution:** a gateway that does authentication,
 rate limiting, transformation and routing on the request path is on the
@@ -395,6 +756,14 @@ across every service at once. Move the *policy* to the gateway; keep the
 
 An AI endpoint where every request costs money needs a limit, and the
 question is which algorithm.
+
+The concrete version: your AI application exposes `POST /api/v1/ask`, and each
+request triggers an LLM API call that costs money. One user sends 10,000
+requests in a minute. That causes high infrastructure costs, LLM provider
+throttling, service degradation and denial-of-service risks.
+
+Rate limiting controls how many requests a user or client can make within a
+given period.
 
 ### The algorithms
 
@@ -414,6 +783,21 @@ The lab runs all five against the same traffic. The result that matters:
 
 That boundary burst is the one that takes a service down.
 
+The fixed window in its plainest form - a maximum of 100 requests per minute -
+is one counter and one clock:
+
+```text
+10:00:00 - 10:00:59
+Maximum: 100 requests
+```
+
+Simple to implement, and it can allow bursts across adjacent windows.
+
+The **sliding window log** records every request timestamp and counts the
+requests in a moving interval - more accurate, and it can consume more memory.
+The **sliding window counter** uses weighted counts from the current and
+previous windows to approximate a moving window efficiently.
+
 ### The token bucket, in detail
 
 ```text
@@ -427,6 +811,17 @@ cost:       1 token per request
 - The long-term rate is 1 request per second.
 - A request with no token available is rejected with **429 Too Many
   Requests**.
+
+The same algorithm with the numbers from the original Day 2 notes:
+
+```text
+bucket capacity:   10 tokens
+refill rate:       2 tokens per second
+cost per request:  1 token
+```
+
+This allows bursts of up to 10 requests while controlling the long-term
+request rate.
 
 For an AI platform this is the right shape, and the reason is worth saying
 out loud: **the bucket size is the burst of LLM calls you are willing to
@@ -453,7 +848,9 @@ Two details that separate a working limiter from a broken one:
 
 ### Per-tier limits
 
-The AI platform from Day 1, with tiers:
+The interview scenario: your AI platform has 1,000 users, and you want free
+users on 10 requests per minute, premium users on 100, and enterprise users on
+1,000. The AI platform from Day 1, with tiers:
 
 ```python
 LIMITS = {
@@ -466,9 +863,77 @@ LIMITS = {
 The key is `f"ratelimit:{caller_id}:{tier}:{window_start}"`. The tier comes
 from the authenticated identity, not from a header the client sets.
 
+Rate limiting can be applied per user, per API key, per IP address, per tenant
+or per endpoint.
+
 ---
 
 ## 7. Synchronous versus asynchronous
+
+This is particularly important for agentic AI and document-processing work.
+Imagine an employee uploads a 100 MB PDF, and your application needs to:
+
+1. Upload the document.
+2. Extract text.
+3. Perform OCR.
+4. Generate embeddings.
+5. Store vectors.
+6. Generate a summary.
+
+That might take two minutes. Should the HTTP request remain open for two
+minutes? Generally, no.
+
+### Synchronous processing
+
+The client waits until the operation completes.
+
+```text
+Client
+  |
+  | POST /documents
+  v
+FastAPI
+  |
+  | extract text
+  | generate embeddings
+  | store vectors
+  v
+200 OK
+  |
+  v
+Client
+```
+
+**Advantages:**
+
+- Simple implementation.
+- Immediate result.
+- Straightforward error handling.
+
+**Disadvantages:**
+
+- Long-running requests.
+- Connection timeouts.
+- Poor user experience for lengthy operations.
+- Difficult to handle large workloads.
+
+### Asynchronous processing
+
+Instead of doing everything inside the request, the application submits a job
+to a message queue.
+
+```mermaid
+flowchart TB
+    Client["Client"] --> API["FastAPI"]
+    API --> Store["Store uploaded file"]
+    Store --> Q[("Message queue")]
+    Q --> W1["Worker"]
+    Q --> W2["Worker"]
+    Q --> W3["Worker"]
+    W1 --> PG[("PostgreSQL")]
+    W2 --> PG
+    W3 --> PG
+```
 
 ### The distinction interviewers actually test
 
@@ -488,17 +953,31 @@ request open for 2 minutes. `await` makes the *waiting* non-blocking for
 the event loop; it does not make the work shorter, and it does not free the
 client.
 
+You will likely be asked about this distinction in senior Python interviews.
+
 ### When to use which
 
 | Scenario | Approach |
 | --- | --- |
 | Login, profile lookup | Synchronous |
+| Simple database lookup | Synchronous |
 | Search | Synchronous |
 | A question to an LLM, streamed back | Synchronous, streaming |
 | Document OCR, extraction, embedding | Asynchronous |
 | Generating a large report | Asynchronous |
 | Sending an email | Asynchronous |
 | Writing a click event | Asynchronous |
+
+### The technologies to know
+
+| Technology | Typical use |
+| --- | --- |
+| AWS SQS | Managed message queue |
+| AWS SNS | Publish/subscribe notifications |
+| Kafka | Distributed event streaming |
+| RabbitMQ | Message broker |
+| Celery | Python distributed task processing |
+| Redis | Caching and lightweight queueing patterns |
 
 ### The asynchronous pattern
 
@@ -515,6 +994,26 @@ Client  ->  POST /documents  ->  202 Accepted, job id
 Client  ->  GET  /documents/123/status  ->  PROCESSING
 Worker  ->  extract -> embed -> index -> notify
 Client  ->  GET  /documents/123/status  ->  COMPLETED
+```
+
+The status endpoint is a small API of its own:
+
+```http
+GET /documents/{document_id}/status
+```
+
+```json
+{
+  "document_id": 123,
+  "status": "PROCESSING"
+}
+```
+
+```json
+{
+  "document_id": 123,
+  "status": "COMPLETED"
+}
 ```
 
 The 202 is the important detail: the request is **accepted**, not
@@ -547,7 +1046,20 @@ not. This is the most common outcome of "we scaled it and it got slower".
 
 ### Connection pooling
 
-Ten instances, each with a pool of 20 connections:
+Connection pooling reuses a limited number of connections instead of opening
+one per request.
+
+The arithmetic scales badly. Ten application instances, each creating 100
+database connections, is a thousand potential connections:
+
+```text
+10 × 100 = 1000 connections
+```
+
+Your PostgreSQL server may not be configured to handle that efficiently.
+
+The lab uses a smaller fleet with the same shape. Ten instances, each with a
+pool of 20 connections:
 
 ```text
 10 × 20 = 200 connections
@@ -559,8 +1071,8 @@ than a limit - because from the application's point of view, requests that
 cannot get a connection simply hang.
 
 The fix is a pooler - **PgBouncer**, **RDS Proxy**, or the pooling your
-framework already does - and, more importantly, sizing the pool correctly
-rather than making it large.
+framework already does (SQLAlchemy connection pooling, for example) - and,
+more importantly, sizing the pool correctly rather than making it large.
 
 ### Sizing a pool with Little's Law
 
@@ -617,6 +1129,18 @@ Do not pick one by accident. Pick it per operation and write it down.
 
 ### Indexes
 
+Consider:
+
+```sql
+SELECT *
+FROM documents
+WHERE tenant_id = 100
+AND status = 'ACTIVE';
+```
+
+Without suitable indexes, PostgreSQL might need to scan a large number of
+rows. A possible index:
+
 ```sql
 CREATE INDEX idx_documents_tenant_status
     ON documents(tenant_id, status);
@@ -630,6 +1154,18 @@ be indexed".
 The other half of the index story is that **an index that is never used is
 pure cost**. Slow queries that do not use one are usually waiting on
 something else, and adding a second index does not help.
+
+### Partitioning
+
+Suppose your application stores 500 million documents. You might partition the
+table by tenant, by date, or by another appropriate key. Partitioning divides
+a large logical table into smaller physical pieces.
+
+The common PostgreSQL partitioning strategies:
+
+- **Range partitioning.**
+- **List partitioning.**
+- **Hash partitioning.**
 
 ### Partitioning versus sharding
 
@@ -651,13 +1187,19 @@ and lets you prune partitions by time.
 at the cost of cross-shard queries, distributed transactions, and a
 resharding problem you will eventually have to solve.
 
+Do not confuse the two: **partitioning** divides data within a database
+system, while **sharding** distributes data across multiple independent
+database instances or nodes. Day 4 of the sprint - domain and data modelling -
+revisits both.
+
 ---
 
 ## 9. Capacity planning
 
 "Design a system that supports 10 million users."
 
-Do not start drawing boxes. Start with arithmetic.
+Do not start drawing boxes. Start with arithmetic. This is where many
+otherwise good developers struggle in architecture interviews.
 
 ### The method
 
@@ -674,6 +1216,8 @@ Do not start drawing boxes. Start with arithmetic.
 ### The worked example
 
 From the assignment: 100,000 daily active users, 20 requests each, 5× peak.
+The original Day 2 notes state the same example as an enterprise platform with
+1 million registered users, of whom 100,000 are daily active.
 
 ```text
 daily requests   100,000 × 20          = 2,000,000
@@ -681,8 +1225,36 @@ average rate     2,000,000 ÷ 86,400    = 23.1 requests/second
 peak rate        23.1 × 5              = 115.8 requests/second
 ```
 
+There are 86,400 seconds in a day, which is where the divisor comes from.
+
 One hundred and sixteen requests per second at the peak. That is one
-modest application instance, not a fleet.
+modest application instance, not a fleet - a rough starting point for
+capacity planning, not a finished answer.
+
+### Storage
+
+Suppose 100,000 documents are uploaded daily and the average document is
+2 MB.
+
+```text
+daily     100,000 × 2 MB   = 200 GB
+annual    200 GB × 365     = 73 TB
+```
+
+That is why storing every uploaded document directly in PostgreSQL may not be
+a good idea. Object storage such as Amazon S3 is a more suitable choice for
+the original document files.
+
+### The vocabulary
+
+| Term | What it means |
+| --- | --- |
+| RPS | Requests per second |
+| TPS | Transactions per second |
+| Latency | Time taken to complete an operation |
+| Throughput | Amount of work completed per unit of time |
+| P95 latency | 95% of requests complete within this time |
+| P99 latency | 99% of requests complete within this time |
 
 ### The latency distribution
 
@@ -692,9 +1264,12 @@ p95       350 ms
 p99       900 ms
 ```
 
+A P95 of 350 ms means 95% of requests complete in 350 ms or less.
+
 **Never evaluate performance on the average.** The average is the number
 your customers who are not waiting do not notice. The p99 is the number
-your angriest, most patient customer notices.
+your angriest, most patient customer notices. Tail latency can significantly
+affect user experience.
 
 The p99 is usually dominated by something the average hides: a cold cache,
 a lock, a garbage collection pause, a slow query on an unlucky key, a
@@ -707,6 +1282,15 @@ why the p99 is where the interesting bugs live.
 
 The enterprise AI document platform, at 100,000 employees:
 
+| Requirement | Target |
+| --- | --- |
+| Employees | 100,000 |
+| Documents | 10 million |
+| Peak API traffic | 5,000 requests per second |
+| Document processing | up to two minutes |
+| Search latency | P95 within two seconds |
+| Access control | users must only access authorised documents |
+
 ```mermaid
 flowchart TB
     Users["Users"] --> CDN["CDN and WAF"]
@@ -714,18 +1298,28 @@ flowchart TB
     GW --> LB["Load balancer"]
     LB --> API1["API 1"]
     LB --> API2["API 2"]
+    LB --> API3["API 3"]
     API1 --> Redis[("Redis")]
     API2 --> Redis
-    API1 --> PG[("PostgreSQL")]
+    API1 --> PG[("PostgreSQL - metadata")]
     API2 --> PG
     GW --> Upload["Upload service"]
-    Upload --> S3[("Object storage")]
-    Upload --> Q[("Message queue")]
+    Upload --> S3[("Amazon S3")]
+    Upload --> Q[("SQS message queue")]
     Q --> OCR["OCR worker"]
+    Q --> Extract["Extraction worker"]
     Q --> Embed["Embedding worker"]
     Q --> Notify["Notification worker"]
     Embed --> PG
+    Embed --> Vector[("PostgreSQL - pgvector")]
+    Vector --> SearchSvc["Search service"]
+    SearchSvc --> LLM["LLM service"]
 ```
+
+This is an illustrative logical architecture, not a finished production
+design. The exact placement of the search service, the vector storage, the
+worker orchestration and the authorisation enforcement would all need further
+refinement.
 
 ### The decisions and their reasons
 
@@ -763,7 +1357,8 @@ flowchart TB
 
 ### The case study
 
-A URL shortener, like Bitly.
+A URL shortener, like Bitly. This is a classic system design interview
+problem.
 
 **Business requirements:** accept a long URL, generate a unique short URL,
 redirect users to the original, track click analytics, support custom
@@ -780,11 +1375,17 @@ aliases, allow URL expiration.
 | Availability target | 99.99% |
 | Redirect latency | p95 below 100 ms |
 
-**Your tasks:** design the architecture; choose the technologies; explain how
-you handle 100 million redirects a day, avoid database bottlenecks and
-scale horizontally; say what happens if Redis crashes, if the database is
-unavailable, or if an analytics worker crashes; and estimate the average
-rate, the peak rate and the storage for a year.
+**Your tasks:**
+
+| Task | What it asks for |
+| --- | --- |
+| 1 - Architecture | Design the architecture and identify the major components |
+| 2 - Technology choices | Backend framework, database, cache, load balancer, API gateway, analytics storage, message broker |
+| 3 - Scalability | How you handle 100 million redirects a day, avoid database bottlenecks and scale the application horizontally |
+| 4 - Reliability | What if Redis crashes, the database becomes unavailable, or a worker processing click analytics crashes |
+| 5 - Capacity estimation | Average redirects per second, peak redirects per second, and approximate storage for one year |
+
+You can make reasonable assumptions, and you should state them.
 
 ### A model answer
 
@@ -902,11 +1503,23 @@ The full arithmetic is in [the labs](/system-design/04-day-2-labs/#4-capacity-pl
 
 ### The question
 
+> Interview question 1 - senior level, system design.
+>
 > Your FastAPI application handles 500 requests per second on a single
 > server. Traffic increases to 5,000 requests per second. The application
 > shows high CPU, slow database queries and request timeouts.
 >
 > As a Solution Architect, how would you approach this problem?
+
+Answer it in stages, as if you were sitting in a real interview:
+
+1. What would you investigate first?
+2. How would you scale the application?
+3. How would you address database bottlenecks?
+4. Where would you introduce caching?
+5. How would you ensure reliability?
+
+You do not need to use every technology you know.
 
 ### Stage 1 - what would you investigate first
 
@@ -1021,7 +1634,27 @@ negative caching and TTL jitter as the answers.
 
 ## 13. Self-assessment
 
-<div class="quiz" data-answers="b,c,a,c,b,b,a,c,b,b">
+### The twelve things to explain without notes
+
+Before moving to Day 3, make sure you can explain each of these without
+looking at anything:
+
+1. Vertical versus horizontal scaling.
+2. Layer 4 versus Layer 7 load balancing.
+3. Load balancing algorithms.
+4. Cache-Aside, Read-Through and Write-Through.
+5. Cache stampede and cache invalidation.
+6. API Gateway versus Load Balancer.
+7. Token Bucket and rate limiting.
+8. Synchronous versus asynchronous processing.
+9. Connection pooling and read replicas.
+10. Partitioning versus sharding.
+11. RPS, throughput and P95/P99 latency.
+12. Basic capacity estimation.
+
+### The quiz
+
+<div class="quiz" data-answers="b,c,a,c,b,b,a,c,b,b,b,a,b">
 	<fieldset class="quiz__q">
 		<legend><strong>Q1.</strong> Three instances have 2, 4 and 8 vCPU. Which load-balancing algorithm matches traffic to capacity?</legend>
 		<label><input type="radio" name="q1" value="a"> Round robin</label>
@@ -1092,9 +1725,27 @@ negative caching and TTL jitter as the answers.
 		<label><input type="radio" name="q10" value="c"> It replaces the need for a connection pooler</label>
 		<label><input type="radio" name="q10" value="d"> It measures the p99 latency of a query</label>
 	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q11.</strong> A client requests <code>GET /orders/123</code>. Which load balancer can route this request specifically to Order Service?</legend>
+		<label><input type="radio" name="q11" value="a"> Layer 4</label>
+		<label><input type="radio" name="q11" value="b"> Layer 7</label>
+		<label><input type="radio" name="q11" value="c"> Both equally, without additional configuration</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q12.</strong> Which load balancer is generally more suitable for distributing raw TCP traffic?</legend>
+		<label><input type="radio" name="q12" value="a"> Layer 4</label>
+		<label><input type="radio" name="q12" value="b"> Layer 7</label>
+		<label><input type="radio" name="q12" value="c"> Neither</label>
+	</fieldset>
+	<fieldset class="quiz__q">
+		<legend><strong>Q13.</strong> Can an L7 load balancer terminate HTTPS and inspect HTTP requests?</legend>
+		<label><input type="radio" name="q13" value="a"> No</label>
+		<label><input type="radio" name="q13" value="b"> Yes, after TLS termination/decryption</label>
+		<label><input type="radio" name="q13" value="c"> Only with UDP</label>
+	</fieldset>
 	<div class="quiz__bar">
 		<button type="button" class="quiz__check">Check my answers</button>
-		<span class="quiz__count" aria-live="polite">0/10 answered</span>
+		<span class="quiz__count" aria-live="polite">0/13 answered</span>
 	</div>
 	<p class="quiz__score" aria-live="polite" hidden></p>
 </div>
@@ -1153,6 +1804,13 @@ negative caching and TTL jitter as the answers.
    distributed transactions with it.
 10. **B** - L = λ × W. 289 writes per second at 50 ms each needs about 15
     connections, no matter how many application instances there are.
+11. **B** - Layer 7. Routing on the URL path `/orders/123` requires inspecting
+    the HTTP request, which a Layer 4 load balancer does not understand.
+12. **A** - Layer 4. Raw TCP traffic only needs transport-layer information,
+    and L4 has lower overhead and complexity.
+13. **B** - Yes, after TLS termination/decryption. The L7 load balancer must
+    terminate TLS (or otherwise decrypt) before it can inspect the HTTP
+    request inside.
 
 ---
 
@@ -1164,6 +1822,10 @@ negative caching and TTL jitter as the answers.
   dependency at the bottom is still one machine unless you scale it too.
 - **Match the traffic to the capacity.** Weighted round robin, when the
   instances are different sizes.
+- **L4 routes on IPs, ports and protocol; L7 routes on URLs, headers, cookies
+  and hostnames.** They are not mutually exclusive - a common production design
+  puts an L4 balancer in front of an L7 proxy or Ingress Controller that does
+  the application-level routing.
 - **A cache is a consistency requirement.** TTL as the backstop, explicit
   invalidation for the writes that matter, and single-flight, negative
   caching and TTL jitter for the three ways a cache fails.
@@ -1178,9 +1840,53 @@ negative caching and TTL jitter as the answers.
 
 ### Tomorrow - Day 3
 
-Distributed systems and event-driven architecture: Kafka and SQS, delivery
-guarantees, idempotent consumers, retries and dead-letter queues, circuit
-breakers, sagas, eventual consistency and the transactional outbox.
+**Distributed Systems & Event-Driven Architecture.** Kafka architecture and
+internals, SQS versus SNS versus Kafka, producer and consumer patterns,
+delivery guarantees, idempotency, retries and dead-letter queues, circuit
+breakers, the Saga pattern, eventual consistency and the transactional outbox
+pattern.
+
+This is particularly important for your agentic AI and enterprise application
+architecture interviews.
+
+**My recommendation:** complete the URL shortener assignment and answer the
+interview question before moving to Day 3. Learn to defend your architecture,
+not just draw it.
+
+---
+
+## 15. Revision resources
+
+For today's topics, use these references:
+
+1. [AWS Architecture Center](https://aws.amazon.com/architecture/?utm_source=chatgpt.com) - production architecture patterns.
+2. [Redis documentation](https://redis.io/docs/latest/develop/?utm_source=chatgpt.com) - caching and data structures.
+3. [AWS API Gateway](https://docs.aws.amazon.com/apigateway/?utm_source=chatgpt.com) - API management.
+4. [Amazon SQS](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html?utm_source=chatgpt.com) - asynchronous processing.
+5. [PostgreSQL performance documentation](https://www.postgresql.org/docs/current/performance-tips.html?utm_source=chatgpt.com) - database optimisation.
+
+Do not try to read all the documentation today. Use it to clarify concepts.
+
+The reading the original Day 2 notes cite along the way:
+
+- [How to Scale a System from 0 to 10 million+ Users](https://blog.algomaster.io/p/scaling-a-system-from-0-to-10-million-users?utm_source=chatgpt.com) - horizontal scaling.
+- [Load Balancer](https://systemdesignguru.github.io/load-balancer.html?utm_source=chatgpt.com) - load balancing.
+- [Cache Strategies Explained: Refresh-Ahead, Write-Through, Write-Behind & Cache-Aside](https://simsonmoses.medium.com/cache-strategies-explained-refresh-ahead-write-through-write-behind-cache-aside-89d1f75cf546?utm_source=chatgpt.com) - the caching strategies.
+- [Load Balancer vs Reverse Proxy vs API Gateway](https://blog.algomaster.io/p/load-balancer-vs-reverse-proxy-vs-api-gateway?utm_source=chatgpt.com) - the API gateway.
+- [A Guide to Rate Limiting Strategies](https://blog.bytebytego.com/p/a-guide-to-rate-limiting-strategies?utm_source=chatgpt.com) - rate limiting.
+- [Efficient Client-Server Communication: An Overview of Protocols and Techniques](https://medium.com/%40pavlokolodka/efficient-client-server-communication-an-overview-of-protocols-and-techniques-f73c1c1016d?utm_source=chatgpt.com) - synchronous versus asynchronous.
+- [A Crash Course on REST APIs](https://blog.bytebytego.com/p/a-crash-course-on-rest-apis?utm_source=chatgpt.com) - asynchronous processing.
+- [Database Connection Pooling: Optimizing Database Performance](https://www.linkedin.com/posts/joud-awad_a-database-connection-pool-is-a-cache-of-activity-7412570804913106944-udCq?utm_source=chatgpt.com) - connection pooling.
+- [High Availability and Scalable Reads](https://www.tigerdata.com/blog/scalable-postgresql-high-availability-read-scalability-streaming-replication-fb95023e2af?utm_source=chatgpt.com) - read replicas.
+- [The Only System Design Interview Framework You Need in 2026](https://medium.com/system-design-mastery-series/the-only-system-design-interview-framework-you-need-in-2026-931639038930?utm_source=chatgpt.com) - the interview framework.
+- [Building a High-Performance URL Shortener: System Design Deep Dive](https://medium.com/%40jiteshofficial2004/building-a-high-performance-url-shortener-system-design-deep-dive-5a77d51938b0?utm_source=chatgpt.com) - the assignment.
+
+And on this site:
+
+- [The Day 2 labs](/system-design/04-day-2-labs/) - the four scripts behind the numbers on this page.
+- [Caching strategies in system design](/system-design/07-caching-strategies/) - the deep dive behind [section 4](#4-caching).
+- [The OSI model](/system-design/05-the-osi-model/) - why "Layer 4" and "Layer 7" are named that way.
+- [NGINX as a reverse proxy](/system-design/06-nginx-reverse-proxy/) - an L7 proxy you can run.
 
 ---
 
