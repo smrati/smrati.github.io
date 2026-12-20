@@ -111,6 +111,12 @@ teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
 where you decide the shape. Day 2 is where you find out whether it was
 right.
 
+**Companion notes.**
+
+- [The OSI model](/system-design/05-the-osi-model/) - the seven layers, what each one is responsible for, and why the Layer 4 and Layer 7 load-balancing vocabulary above is named after this stack.
+- [NGINX as a reverse proxy](/system-design/06-nginx-reverse-proxy/) - one public address in front of a frontend, an API and an AI service in separate containers: `nginx.conf`, Docker DNS, TLS termination, upstream load balancing, and reverse versus forward proxy.
+- [Caching strategies in system design](/system-design/07-caching-strategies/) - the four patterns, cache layers, TTL and eviction, invalidation, stampedes, consistency models, Redis, production architecture, AI and RAG caching, monitoring, and interview questions.
+
 ---
 
 ## 4. The rules
