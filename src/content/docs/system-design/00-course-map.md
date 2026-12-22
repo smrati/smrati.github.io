@@ -27,7 +27,7 @@ defend the whole thing.
 
 1. [How the sprint is built](#1-how-the-sprint-is-built)
 2. [The twenty days](#2-the-twenty-days)
-3. [Day 1 and Day 2](#3-day-1-and-day-2)
+3. [Day 1 to Day 4](#3-day-1-to-day-4)
 4. [The rules](#4-the-rules)
 
 ---
@@ -59,9 +59,9 @@ far more impressive in an interview than a list of technologies.
 | --- | --- | --- |
 | 1 | [Solution Architecture Fundamentals](/system-design/01-solution-architecture-fundamentals/) | How a business problem becomes an architecture decision |
 | 2 | [System Design Fundamentals](/system-design/03-system-design-fundamentals/) | Scaling, load balancing, caching, rate limiting, and the database bottleneck |
-| 3 | Distributed systems and event-driven architecture | Events, brokers, delivery semantics, the outbox pattern |
-| 4 | Domain and data modelling | What the business actually does, and how it is stored |
-| 5 | Caching and performance | Where the latency goes, and what to cache |
+| 3 | [Distributed Systems & Event-Driven Architecture](/system-design/08-distributed-systems-event-driven-architecture/) | Events, brokers, delivery semantics, the outbox pattern |
+| 4 | [Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) | PostgreSQL internals, indexing, MVCC, pooling, replication, partitioning, and pgvector |
+| 5 | End-to-End Solution Architecture | Requirements-to-architecture, C4 diagrams, security, reliability, cost, trade-offs, and the solution design document |
 | 6 | Consistency, transactions and sagas | When ACID stops being available |
 | 7 | API design | REST, versioning, idempotency, pagination, error contracts |
 | 8 | Authentication and authorisation | OIDC, RBAC versus ABAC, document-level security |
@@ -80,7 +80,7 @@ far more impressive in an interview than a list of technologies.
 
 ---
 
-## 3. Day 1 and Day 2
+## 3. Day 1 to Day 4
 
 **Day 1 - Solution Architecture Fundamentals.**
 
@@ -106,16 +106,46 @@ Day 2 ends with this:
 > showing high CPU, slow database queries and request timeouts. As a Solution
 > Architect, how would you approach this problem?
 
-Both days share the same shape, and it is worth noticing what that shape
+**Day 3 - Distributed Systems & Event-Driven Architecture.**
+
+- The [lesson](/system-design/08-distributed-systems-event-driven-architecture/) - distributed systems and partial failure, sync versus async, Kafka, SQS, SNS and RabbitMQ, delivery guarantees, idempotency, retries and DLQs, backpressure, circuit breakers, bulkheads, eventual consistency, Saga and the transactional outbox.
+- The assignment - design an order processing system, and build a document-processing pipeline with FastAPI and Redis Streams.
+
+Day 3 ends with a payment-processing failure scenario:
+
+> A payment event is published to Kafka. Your consumer receives the event,
+> successfully updates the database, but crashes before committing the Kafka
+> offset. When the consumer restarts, Kafka delivers the same event again.
+> How would you prevent the customer from being charged twice?
+
+**Day 4 - Database Architecture & Advanced PostgreSQL.**
+
+- The [lesson](/system-design/10-database-architecture-and-postgresql/) - PostgreSQL internals and query execution, B-tree, Hash, GIN, GiST and BRIN indexes, MVCC, transactions and isolation levels, locks and deadlocks, connection pooling and PgBouncer, replication and high availability, partitioning and sharding, query tuning, PostgreSQL vs MySQL vs MongoDB, and pgvector for AI applications.
+- The assignments - a PostgreSQL performance lab, a database concurrency lab, and an AI database architecture design for a multi-tenant RAG platform.
+
+Day 4 ends with a database architecture scenario:
+
+> You're responsible for a PostgreSQL database powering an enterprise SaaS
+> application with 50 million document records, 500 concurrent application
+> connections, 90% read traffic, CPU consistently above 90%, some queries
+> taking 5–10 seconds, storage growing by 200 GB per month, and a 99.99%
+> availability requirement. The CTO asks you to redesign the database
+> architecture. How would you investigate the bottleneck, handle connections,
+> design HA and recovery, and avoid unnecessary operational complexity?
+
+All four days share the same shape, and it is worth noticing what that shape
 teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
 where you decide the shape. Day 2 is where you find out whether it was
-right.
+right. Day 3 is where the system stops being one process and failure becomes
+the normal case. Day 4 is where you look inside the shared dependency almost
+every system has - the database.
 
 **Companion notes.**
 
 - [The OSI model](/system-design/05-the-osi-model/) - the seven layers, what each one is responsible for, and why the Layer 4 and Layer 7 load-balancing vocabulary above is named after this stack.
 - [NGINX as a reverse proxy](/system-design/06-nginx-reverse-proxy/) - one public address in front of a frontend, an API and an AI service in separate containers: `nginx.conf`, Docker DNS, TLS termination, upstream load balancing, and reverse versus forward proxy.
 - [Caching strategies in system design](/system-design/07-caching-strategies/) - the four patterns, cache layers, TTL and eviction, invalidation, stampedes, consistency models, Redis, production architecture, AI and RAG caching, monitoring, and interview questions.
+- [Kafka delivery guarantees](/system-design/09-kafka-acks-and-delivery-guarantees/) - `acks=all`, ISR and `min.insync.replicas`, one topic with four independent consumer groups, transactional outbox, idempotency, retries, dead-letter topics, workflow completion tracking, and replay beyond Kafka retention.
 
 ---
 
