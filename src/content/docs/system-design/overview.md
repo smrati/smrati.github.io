@@ -19,6 +19,9 @@ Notes on solution architecture and distributed systems live in this section.
 | 6 | [The OSI Model](/system-design/05-the-osi-model/) |
 | 7 | [NGINX as a Reverse Proxy](/system-design/06-nginx-reverse-proxy/) |
 | 8 | [Caching Strategies in System Design](/system-design/07-caching-strategies/) |
+| 9 | [Day 3: Distributed Systems & Event-Driven Architecture](/system-design/08-distributed-systems-event-driven-architecture/) |
+| 10 | [Kafka Delivery Guarantees: acks=all, ISR and Consumer Groups](/system-design/09-kafka-acks-and-delivery-guarantees/) |
+| 11 | [Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) |
 
 Day 1 turns a business requirement into an architecture decision:
 functional and non-functional requirements, monolith versus microservices,
@@ -31,9 +34,15 @@ cache fails, API gateways, rate limiting algorithms, synchronous versus
 asynchronous processing, database bottlenecks, and back-of-the-envelope
 capacity estimation.
 
-The course continues into event-driven architecture, domain and data
-modelling, caching, consistency, API design, security, reliability,
-observability, deployment, scaling, cost, disaster recovery and testing.
+Day 3 moves from one process to a distributed system: partial failure,
+synchronous versus asynchronous communication, Kafka, SQS, SNS and RabbitMQ,
+delivery guarantees, idempotent consumers, retries and dead-letter queues,
+backpressure and load shedding, circuit breakers, bulkheads, eventual
+consistency, Saga and the transactional outbox pattern.
+
+The course continues into domain and data modelling, caching, consistency,
+API design, security, reliability, observability, deployment, scaling, cost,
+disaster recovery and testing.
 
 [The OSI Model](/system-design/05-the-osi-model/) is a companion note: the
 seven layers, what each one is responsible for, and why the "Layer 4" and
@@ -48,3 +57,16 @@ routing, Docker DNS, TLS termination and upstream load balancing.
 the deep dive behind Day 2's caching section: the four patterns, cache layers,
 TTL and eviction, invalidation, stampedes, consistency, Redis in practice, and
 caching for AI and RAG applications.
+
+[Kafka Delivery Guarantees: acks=all, ISR and Consumer Groups](/system-design/09-kafka-acks-and-delivery-guarantees/)
+is the deep dive behind Day 3's Kafka and reliability sections: what
+`acks=all`, ISR and `min.insync.replicas` guarantee, one event topic with four
+independent consumer groups, transactional outbox with CDC, idempotent
+consumers, retries and dead-letter topics, workflow completion tracking, and
+durable replay beyond Kafka retention.
+
+[Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/)
+covers PostgreSQL internals and query execution, index types, MVCC and
+isolation, locks and deadlocks, connection pooling and PgBouncer, replication
+and failover, partitioning and sharding, query tuning, PostgreSQL vs MySQL vs
+MongoDB, and pgvector for AI applications.
