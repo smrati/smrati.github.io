@@ -22,6 +22,7 @@ Notes on solution architecture and distributed systems live in this section.
 | 9 | [Day 3: Distributed Systems & Event-Driven Architecture](/system-design/08-distributed-systems-event-driven-architecture/) |
 | 10 | [Kafka Delivery Guarantees: acks=all, ISR and Consumer Groups](/system-design/09-kafka-acks-and-delivery-guarantees/) |
 | 11 | [Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) |
+| 12 | [Day 5: End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) |
 
 Day 1 turns a business requirement into an architecture decision:
 functional and non-functional requirements, monolith versus microservices,
@@ -70,3 +71,9 @@ covers PostgreSQL internals and query execution, index types, MVCC and
 isolation, locks and deadlocks, connection pooling and PgBouncer, replication
 and failover, partitioning and sharding, query tuning, PostgreSQL vs MySQL vs
 MongoDB, and pgvector for AI applications.
+
+[Day 5: End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/)
+brings Days 1-4 together: measurable NFRs, C4 diagrams, logical and
+deployment architecture, technology trade-offs, security and multi-tenant
+isolation, resilience, observability, cost estimation, ADRs and the Solution
+Architecture Document.
