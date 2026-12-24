@@ -109,7 +109,7 @@ If you have read [Layer 4 versus layer 7](/system-design/03-system-design-fundam
 | Protocols | TCP / UDP | HTTP / HTTPS |
 | The load balancer makes decisions using | IP addresses, ports and transport protocols | URLs, HTTP headers, hostnames and cookies |
 
-That is the whole difference in one table: a Layer 4 load balancer decides from the transport-layer information, and a Layer 7 load balancer decides from the application-layer information. [The Day 2 labs](/system-design/04-day-2-labs/#1-load-balancing) show what that difference buys you in practice.
+That is the whole difference in one table: a Layer 4 load balancer decides from the transport-layer information, and a Layer 7 load balancer decides from the application-layer information. [the load balancing lab in Day 2](/system-design/03-system-design-fundamentals/#1-load-balancing) show what that difference buys you in practice.
 
 ---
 
@@ -138,6 +138,6 @@ You should particularly understand these four layers for DevOps, Kubernetes and 
 ---
 
 **Related:** [Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/) ·
-[Day 2: The Labs](/system-design/04-day-2-labs/) ·
+[Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/) ·
 [Kubernetes: Services](/kubernetes/07-services/) ·
 [Kubernetes: Ingress](/kubernetes/09-ingress/)

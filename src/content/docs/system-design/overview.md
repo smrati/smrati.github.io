@@ -13,18 +13,16 @@ Notes on solution architecture and distributed systems live in this section.
 | --- | --- |
 | 1 | [The 20-Day Architecture Sprint](/system-design/00-course-map/) |
 | 2 | [Day 1: Solution Architecture Fundamentals](/system-design/01-solution-architecture-fundamentals/) |
-| 3 | [Day 1: The Labs](/system-design/02-day-1-labs/) |
-| 4 | [Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/) |
-| 5 | [Day 2: The Labs](/system-design/04-day-2-labs/) |
-| 6 | [The OSI Model](/system-design/05-the-osi-model/) |
-| 7 | [NGINX as a Reverse Proxy](/system-design/06-nginx-reverse-proxy/) |
-| 8 | [Caching Strategies in System Design](/system-design/07-caching-strategies/) |
-| 9 | [Day 3: Distributed Systems & Event-Driven Architecture](/system-design/08-distributed-systems-event-driven-architecture/) |
-| 10 | [Kafka Delivery Guarantees: acks=all, ISR and Consumer Groups](/system-design/09-kafka-acks-and-delivery-guarantees/) |
-| 11 | [Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) |
-| 12 | [Day 5: End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) |
-| 13 | [Day 6: Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) |
-| 14 | [Day 7: Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/) |
+| 3 | [Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/) |
+| 4 | [The OSI Model](/system-design/05-the-osi-model/) |
+| 5 | [NGINX as a Reverse Proxy](/system-design/06-nginx-reverse-proxy/) |
+| 6 | [Caching Strategies in System Design](/system-design/07-caching-strategies/) |
+| 7 | [Day 3: Distributed Systems & Event-Driven Architecture](/system-design/08-distributed-systems-event-driven-architecture/) |
+| 8 | [Kafka Delivery Guarantees: acks=all, ISR and Consumer Groups](/system-design/09-kafka-acks-and-delivery-guarantees/) |
+| 9 | [Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) |
+| 10 | [Day 5: End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) |
+| 11 | [Day 6: Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) |
+| 12 | [Day 7: Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/) |
 
 Day 1 turns a business requirement into an architecture decision:
 functional and non-functional requirements, monolith versus microservices,

@@ -25,7 +25,7 @@ However, caching also introduces challenges involving data consistency, cache in
 
 The goal of this article is to help you understand caching from both an **implementation perspective and a system design perspective**, so you can confidently explain and defend caching decisions in solution architect interviews.
 
-A companion note to [the 20-Day Architecture Sprint](/system-design/00-course-map/) and to [Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/#4-caching), which introduces the four patterns and the three ways a cache fails at lesson pace. [The Day 2 labs](/system-design/04-day-2-labs/#2-caching) run the three failure modes as scripts.
+A companion note to [the 20-Day Architecture Sprint](/system-design/00-course-map/) and to [Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/#4-caching), which introduces the four patterns and the three ways a cache fails at lesson pace. [The Day 2 labs](/system-design/03-system-design-fundamentals/#2-caching) run the three failure modes as scripts.
 
 ---
 
@@ -2134,6 +2134,6 @@ The source guide cites these external articles:
 ---
 
 **Related:** [Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/#4-caching) ·
-[Day 2: The Labs](/system-design/04-day-2-labs/#2-caching) ·
+[Day 2: System Design Fundamentals](/system-design/03-system-design-fundamentals/#2-caching) ·
 [The OSI Model](/system-design/05-the-osi-model/) ·
 [NGINX as a Reverse Proxy](/system-design/06-nginx-reverse-proxy/)

@@ -10,6 +10,10 @@ import rehypeKatex from 'rehype-katex';
 export default defineConfig({
 	site: 'https://smrati.github.io',
 	redirects: {
+		// The Day 1 and Day 2 labs moved into their main lessons. Keep the old
+		// lab URLs working so existing links and bookmarks do not break.
+		'/system-design/02-day-1-labs': '/system-design/01-solution-architecture-fundamentals/#12-labs',
+		'/system-design/04-day-2-labs': '/system-design/03-system-design-fundamentals/#16-labs',
 		// The quick start moved from the llms section into the dedicated
 		// langchain section. The old URL is still live, so keep it working.
 		'/llms/langchain_quick_start': '/langchain/langchain-quick-start',

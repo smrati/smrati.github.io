@@ -1346,7 +1346,18 @@ That diagnostic approach saves time and money.
 
 Main Day 7 assignment
 
-Now implement a small but realistic RAG application.
+Now implement a small but realistic RAG application. Everything you need is in
+this section: four complete files, the commands to start PostgreSQL with
+pgvector, ingest a sample multi-tenant corpus, ask questions with dense,
+sparse, hybrid and reranked retrieval, run retrieval evaluation, and expose the
+same search through FastAPI.
+
+The compact project keeps the production concerns visible instead of hiding
+them in framework glue: tenant filtering is part of every SQL query, keyword
+search uses PostgreSQL full-text search, hybrid fusion uses RRF, reranking
+uses a cross-encoder, and the evaluator checks precision and recall. It is a
+learning project, not a benchmark; extend the sample corpus and test set before
+drawing performance conclusions.
 
 ### 15.1 Technology stack
 
@@ -1362,9 +1373,739 @@ Now implement a small but realistic RAG application.
 | LLM                     | Ollama or hosted model      |
 | Optional keyword search | PostgreSQL full-text search |
 
-You already have experience with much of this stack, so focus on the architecture and quality of implementation.
+The runnable project uses text files and a small word-window chunker instead
+of PyMuPDF and LangChain splitters so the core retrieval code stays in one
+place. If you are ingesting PDFs, replace `ingest_file` with a PyMuPDF text
+extraction step and keep the rest of the pipeline unchanged.
 
-### 15.2 Suggested project structure
+### 15.2 Project files
+
+Create the project folder and install the dependencies:
+
+```bash
+mkdir advanced-rag
+cd advanced-rag
+uv init --bare
+uv add "psycopg[binary]" sentence-transformers fastapi uvicorn
+```
+
+Save the four files below in that folder, keeping their filenames.
+
+#### `compose.yaml`
+
+<details>
+<summary><code>compose.yaml</code> — full file</summary>
+
+```yaml
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    ports:
+      - "5432:5432"
+    volumes:
+      - rag_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  rag_db:
+```
+
+</details>
+
+#### `schema.sql`
+
+<details>
+<summary><code>schema.sql</code> — full file</summary>
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS tenants (
+    tenant_id BIGINT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    document_id BIGSERIAL PRIMARY KEY,
+    tenant_id BIGINT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, title)
+);
+
+CREATE TABLE IF NOT EXISTS chunks (
+    chunk_id BIGSERIAL PRIMARY KEY,
+    tenant_id BIGINT NOT NULL,
+    document_id BIGINT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    chunk_index INT NOT NULL,
+    content TEXT NOT NULL,
+    embedding VECTOR(384) NOT NULL,
+    content_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED,
+    UNIQUE (document_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS chunks_tenant_idx ON chunks (tenant_id);
+CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
+    ON chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS chunks_content_tsv_idx
+    ON chunks USING gin (content_tsv);
+```
+
+</details>
+
+The schema enforces tenant ownership at the row level, stores a generated
+`tsvector` for keyword search, and creates an HNSW index for cosine distance
+over 384-dimensional embeddings.
+
+#### `rag.py`
+
+<details>
+<summary><code>rag.py</code> — full script</summary>
+
+```python
+"""Day 7 lab: a compact production-style RAG system with pgvector.
+
+    uv run python rag.py init-db
+    uv run python rag.py seed
+    uv run python rag.py ask --tenant 101 "How many days of annual leave do I get?"
+    uv run python rag.py eval --tenant 101
+
+The project has four files in the same folder: compose.yaml, schema.sql,
+rag.py and api.py. Start PostgreSQL first with `docker compose up -d db`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from sentence_transformers import CrossEncoder, SentenceTransformer
+
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL", "postgresql://rag:rag@localhost:5432/rag"
+)
+EMBEDDING_MODEL = os.environ.get(
+    "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+)
+RERANK_MODEL = os.environ.get(
+    "RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
+)
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+SAMPLE_DOCUMENTS: dict[int, list[tuple[str, str]]] = {
+    101: [
+        (
+            "Leave policy",
+            "Employees receive 20 days of annual leave each year. Up to 5 unused "
+            "days may be carried over to the next calendar year. Parental leave "
+            "is 16 weeks. Submit leave requests in the HR portal at least two "
+            "weeks before the planned absence.",
+        ),
+        (
+            "Remote work policy",
+            "Employees may work remotely up to three days per week with manager "
+            "approval. Core collaboration hours are 10:00 to 15:00 local time. "
+            "Equipment for home offices is reimbursed up to 500 dollars.",
+        ),
+        (
+            "Helix API errors",
+            "Error code HELIX-5021 means the API token has expired. Regenerate "
+            "the token in Admin > Security and update the client configuration. "
+            "Error code HELIX-4004 means the requested document was not found. "
+            "Retry HELIX-5033 after checking the upstream service status.",
+        ),
+        (
+            "Expense policy",
+            "Travel expenses must be submitted within 30 days of the trip. "
+            "Receipts are required for expenses above 25 dollars. Meals are "
+            "reimbursed up to 60 dollars per day during business travel.",
+        ),
+    ],
+    102: [
+        (
+            "Leave policy",
+            "Globex employees receive 25 days of annual leave each year. Unused "
+            "leave expires at the end of the calendar year and cannot be carried "
+            "over. Submit requests through the Globex people portal.",
+        ),
+        (
+            "Security policy",
+            "Globex passwords must be rotated every 90 days and must be at least "
+            "16 characters long. Multi-factor authentication is mandatory for "
+            "all employees and contractors.",
+        ),
+        (
+            "Support hours",
+            "Globex support operates Monday to Friday from 08:00 to 20:00 Eastern "
+            "Time. Critical incidents are handled 24 hours a day through the "
+            "on-call rotation.",
+        ),
+    ],
+}
+
+EVAL_QUESTIONS: dict[int, list[tuple[str, str]]] = {
+    101: [
+        ("How many days of annual leave do I get?", "Leave policy"),
+        ("What does error code HELIX-5021 mean?", "Helix API errors"),
+        ("Can I work from home during the week?", "Remote work policy"),
+        ("How long do I have to submit travel expenses?", "Expense policy"),
+    ],
+    102: [
+        ("How many days of annual leave do I get?", "Leave policy"),
+        ("How often must I rotate my password?", "Security policy"),
+        ("When is support available?", "Support hours"),
+    ],
+}
+
+
+def vector_literal(values: list[float]) -> str:
+    return "[" + ",".join(f"{value:.8f}" for value in values) + "]"
+
+
+def connect() -> psycopg.Connection:
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+def chunk_text(text: str, chunk_size: int = 120, overlap: int = 20) -> list[str]:
+    words = text.split()
+    if not words:
+        return []
+    step = max(1, chunk_size - overlap)
+    chunks: list[str] = []
+    for start in range(0, len(words), step):
+        chunk = " ".join(words[start : start + chunk_size])
+        if chunk:
+            chunks.append(chunk)
+        if start + chunk_size >= len(words):
+            break
+    return chunks
+
+
+class Embedder:
+    def __init__(self, model_name: str = EMBEDDING_MODEL) -> None:
+        self.model = SentenceTransformer(model_name)
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        vectors = self.model.encode(
+            texts, normalize_embeddings=True, convert_to_numpy=True
+        )
+        return [row.tolist() for row in vectors]
+
+
+class Reranker:
+    """Lazy-load the cross-encoder only when reranking is requested."""
+
+    def __init__(self, model_name: str = RERANK_MODEL) -> None:
+        self.model_name = model_name
+        self.model: CrossEncoder | None = None
+
+    def rerank(
+        self, query: str, candidates: list[dict[str, Any]], top_k: int
+    ) -> list[dict[str, Any]]:
+        if not candidates:
+            return []
+        if self.model is None:
+            self.model = CrossEncoder(self.model_name)
+        pairs = [(query, candidate["content"]) for candidate in candidates]
+        scores = self.model.predict(pairs)
+        ranked = sorted(
+            zip(candidates, scores),
+            key=lambda pair: float(pair[1]),
+            reverse=True,
+        )
+        return [
+            {**candidate, "score": float(score)}
+            for candidate, score in ranked[:top_k]
+        ]
+
+
+def init_db() -> None:
+    schema = SCHEMA_PATH.read_text()
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        conn.execute(schema)
+    print("schema applied")
+
+
+def upsert_document(
+    conn: psycopg.Connection,
+    embedder: Embedder,
+    tenant_id: int,
+    title: str,
+    content: str,
+) -> int:
+    row = conn.execute(
+        """
+        INSERT INTO documents (tenant_id, title, content)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (tenant_id, title) DO UPDATE
+        SET content = EXCLUDED.content
+        RETURNING document_id
+        """,
+        (tenant_id, title, content),
+    ).fetchone()
+    assert row is not None
+    document_id = int(row["document_id"])
+    conn.execute("DELETE FROM chunks WHERE document_id = %s", (document_id,))
+    chunks = chunk_text(content)
+    vectors = embedder.encode(chunks)
+    for index, (chunk, vector) in enumerate(zip(chunks, vectors)):
+        conn.execute(
+            """
+            INSERT INTO chunks (tenant_id, document_id, chunk_index, content, embedding)
+            VALUES (%s, %s, %s, %s, %s::vector)
+            """,
+            (tenant_id, document_id, index, chunk, vector_literal(vector)),
+        )
+    return len(chunks)
+
+
+def seed() -> None:
+    embedder = Embedder()
+    with connect() as conn:
+        for tenant_id, documents in SAMPLE_DOCUMENTS.items():
+            conn.execute(
+                "INSERT INTO tenants (tenant_id, name) VALUES (%s, %s) "
+                "ON CONFLICT (tenant_id) DO NOTHING",
+                (tenant_id, f"Tenant {tenant_id}"),
+            )
+            for title, content in documents:
+                count = upsert_document(conn, embedder, tenant_id, title, content)
+                print(f"tenant {tenant_id}: {title} -> {count} chunk(s)")
+        conn.commit()
+    print("sample corpus ready")
+
+
+def ingest_file(tenant_id: int, title: str, path: Path) -> None:
+    embedder = Embedder()
+    content = path.read_text()
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO tenants (tenant_id, name) VALUES (%s, %s) "
+            "ON CONFLICT (tenant_id) DO NOTHING",
+            (tenant_id, f"Tenant {tenant_id}"),
+        )
+        count = upsert_document(conn, embedder, tenant_id, title, content)
+        conn.commit()
+    print(f"tenant {tenant_id}: {title} -> {count} chunk(s) from {path}")
+
+
+def dense_search(
+    conn: psycopg.Connection,
+    query_vector: list[float],
+    tenant_id: int,
+    limit: int,
+) -> list[dict[str, Any]]:
+    vector = vector_literal(query_vector)
+    return conn.execute(
+        """
+        SELECT c.chunk_id, c.tenant_id, c.document_id, c.chunk_index, c.content,
+               d.title,
+               1 - (c.embedding <=> %s::vector) AS score
+        FROM chunks c
+        JOIN documents d USING (document_id)
+        WHERE c.tenant_id = %s
+        ORDER BY c.embedding <=> %s::vector
+        LIMIT %s
+        """,
+        (vector, tenant_id, vector, limit),
+    ).fetchall()
+
+
+def sparse_search(
+    conn: psycopg.Connection,
+    query: str,
+    tenant_id: int,
+    limit: int,
+) -> list[dict[str, Any]]:
+    return conn.execute(
+        """
+        WITH q AS (
+            SELECT replace(
+                plainto_tsquery('simple', %s)::text, ' & ', ' | '
+            )::tsquery AS query
+        )
+        SELECT c.chunk_id, c.tenant_id, c.document_id, c.chunk_index, c.content,
+               d.title,
+               ts_rank_cd(c.content_tsv, q.query) AS score
+        FROM chunks c
+        JOIN documents d USING (document_id), q
+        WHERE c.tenant_id = %s
+          AND c.content_tsv @@ q.query
+        ORDER BY score DESC
+        LIMIT %s
+        """,
+        (query, tenant_id, limit),
+    ).fetchall()
+
+
+def reciprocal_rank_fusion(
+    *rankings: list[dict[str, Any]], k: int = 60
+) -> list[dict[str, Any]]:
+    scores: dict[int, float] = {}
+    items: dict[int, dict[str, Any]] = {}
+    for ranking in rankings:
+        for rank, item in enumerate(ranking, start=1):
+            chunk_id = int(item["chunk_id"])
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
+            items[chunk_id] = item
+    fused = [
+        {**items[chunk_id], "score": score}
+        for chunk_id, score in sorted(
+            scores.items(), key=lambda pair: pair[1], reverse=True
+        )
+    ]
+    return fused
+
+
+def retrieve(
+    conn: psycopg.Connection,
+    embedder: Embedder,
+    reranker: Reranker,
+    query: str,
+    tenant_id: int,
+    k: int = 5,
+    mode: str = "hybrid",
+    use_rerank: bool = True,
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    if mode in ("dense", "hybrid"):
+        query_vector = embedder.encode([query])[0]
+        candidates = dense_search(conn, query_vector, tenant_id, limit=k * 4)
+    if mode in ("sparse", "hybrid"):
+        sparse = sparse_search(conn, query, tenant_id, limit=k * 4)
+        if mode == "hybrid":
+            candidates = reciprocal_rank_fusion(candidates, sparse)
+        else:
+            candidates = sparse
+    if use_rerank:
+        candidates = reranker.rerank(query, candidates, top_k=k)
+    else:
+        candidates = candidates[:k]
+    wrong_tenant = [row for row in candidates if int(row["tenant_id"]) != tenant_id]
+    if wrong_tenant:
+        raise RuntimeError("cross-tenant result detected")
+    return candidates
+
+
+def generate_answer(question: str, chunks: list[dict[str, Any]]) -> str:
+    model = os.environ.get("OLLAMA_MODEL", "llama3.2")
+    context = "\n\n".join(
+        f"[{index}] {chunk['title']} (chunk {chunk['chunk_index']}): {chunk['content']}"
+        for index, chunk in enumerate(chunks, start=1)
+    )
+    prompt = (
+        "Answer the question using ONLY the context below. Cite sources like [1]. "
+        "If the context does not contain the answer, say you do not know.\n\n"
+        f"Context:\n{context}\n\nQuestion: {question}\nAnswer:"
+    )
+    payload = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode()
+    request = urllib.request.Request(
+        "http://localhost:11434/api/generate",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        body = json.loads(response.read())
+    return str(body.get("response", "")).strip()
+
+
+def format_results(chunks: list[dict[str, Any]]) -> None:
+    for index, chunk in enumerate(chunks, start=1):
+        print(
+            f"[{index}] {chunk['title']} (chunk {chunk['chunk_index']}, "
+            f"score={chunk['score']:.4f})\n    {chunk['content']}"
+        )
+
+
+def cmd_ask(args: argparse.Namespace) -> None:
+    embedder = Embedder()
+    reranker = Reranker()
+    with connect() as conn:
+        chunks = retrieve(
+            conn, embedder, reranker, args.query, args.tenant,
+            k=args.k, mode=args.mode, use_rerank=args.rerank,
+        )
+    print(f"tenant={args.tenant} mode={args.mode} rerank={args.rerank} k={args.k}")
+    format_results(chunks)
+    if args.generate:
+        print("\nGenerated answer:")
+        try:
+            print(generate_answer(args.query, chunks))
+        except Exception as error:
+            print(f"(generation unavailable: {error})")
+
+
+def cmd_eval(args: argparse.Namespace) -> None:
+    embedder = Embedder()
+    reranker = Reranker()
+    questions = EVAL_QUESTIONS[args.tenant]
+    modes = ["dense", "sparse", "hybrid"]
+    if args.rerank:
+        modes.append("hybrid+rerank")
+    with connect() as conn:
+        for mode in modes:
+            hits = 0
+            latencies: list[float] = []
+            for question, expected_title in questions:
+                base_mode = mode.replace("+rerank", "")
+                use_rerank = mode.endswith("+rerank")
+                started = time.perf_counter()
+                chunks = retrieve(
+                    conn, embedder, reranker, question, args.tenant,
+                    k=args.k, mode=base_mode, use_rerank=use_rerank,
+                )
+                latencies.append((time.perf_counter() - started) * 1000)
+                titles = {chunk["title"] for chunk in chunks[: args.k]}
+                hits += int(expected_title in titles)
+            precision = hits / (len(questions) * args.k)
+            recall = hits / len(questions)
+            average_ms = sum(latencies) / len(latencies)
+            print(
+                f"mode={mode:<13} precision@{args.k}={precision:.2f} "
+                f"recall@{args.k}={recall:.2f} avg_latency={average_ms:.1f}ms"
+            )
+        leaked = conn.execute(
+            "SELECT COUNT(*) AS n FROM chunks WHERE tenant_id <> %s",
+            (args.tenant,),
+        ).fetchone()
+        print(f"tenant isolation: retrieve() rejected any cross-tenant row; {leaked['n']} rows belong to other tenants")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("init-db")
+    sub.add_parser("seed")
+    ingest = sub.add_parser("ingest")
+    ingest.add_argument("--tenant", type=int, required=True)
+    ingest.add_argument("--title", required=True)
+    ingest.add_argument("--file", type=Path, required=True)
+    ask = sub.add_parser("ask")
+    ask.add_argument("--tenant", type=int, required=True)
+    ask.add_argument("query")
+    ask.add_argument("--mode", choices=["dense", "sparse", "hybrid"], default="hybrid")
+    ask.add_argument("--k", type=int, default=3)
+    ask.add_argument("--rerank", action="store_true")
+    ask.add_argument("--generate", action="store_true")
+    evaluate = sub.add_parser("eval")
+    evaluate.add_argument("--tenant", type=int, required=True)
+    evaluate.add_argument("--k", type=int, default=3)
+    evaluate.add_argument("--rerank", action="store_true")
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    if args.command == "init-db":
+        init_db()
+    elif args.command == "seed":
+        seed()
+    elif args.command == "ingest":
+        ingest_file(args.tenant, args.title, args.file)
+    elif args.command == "ask":
+        cmd_ask(args)
+    elif args.command == "eval":
+        cmd_eval(args)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+</details>
+
+#### `api.py`
+
+<details>
+<summary><code>api.py</code> — full file</summary>
+
+```python
+"""Optional FastAPI wrapper around rag.py.
+
+    uv add fastapi uvicorn
+    uv run uvicorn api:app --port 8000
+
+Then query it with:
+
+    curl -s "http://127.0.0.1:8000/query" \\
+      -H "Content-Type: application/json" \\
+      -d '{"tenant_id": 101, "question": "What does HELIX-5021 mean?", "rerank": true}'
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+
+from rag import Embedder, Reranker, connect, retrieve
+
+app = FastAPI(title="Advanced RAG API")
+embedder = Embedder()
+reranker = Reranker()
+
+
+class QueryRequest(BaseModel):
+    tenant_id: int
+    question: str
+    k: int = Field(default=3, ge=1, le=20)
+    mode: str = "hybrid"
+    rerank: bool = True
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/query")
+def query(request: QueryRequest) -> dict[str, object]:
+    with connect() as conn:
+        chunks = retrieve(
+            conn,
+            embedder,
+            reranker,
+            request.question,
+            request.tenant_id,
+            k=request.k,
+            mode=request.mode,
+            use_rerank=request.rerank,
+        )
+    return {
+        "tenant_id": request.tenant_id,
+        "question": request.question,
+        "results": chunks,
+    }
+```
+
+</details>
+
+### 15.3 Run the project
+
+Start PostgreSQL and wait for the health check:
+
+```bash
+docker compose up -d --wait db
+```
+
+Create the tables and load the sample corpus for tenants 101 and 102:
+
+```bash
+uv run python rag.py init-db
+uv run python rag.py seed
+```
+
+Ask a dense, sparse, hybrid or reranked question. The first run downloads the
+embedding model and, when `--rerank` is used, the cross-encoder model:
+
+```bash
+uv run python rag.py ask --tenant 101 "How many days of annual leave do I get?"
+uv run python rag.py ask --tenant 101 "What does error code HELIX-5021 mean?" --mode hybrid --rerank --k 2
+```
+
+The reranked query returns the product error-code article first, because the
+sparse half matches the exact identifier and the cross-encoder scores it above
+the semantic neighbours:
+
+```text
+tenant=101 mode=hybrid rerank=True k=2
+[1] Helix API errors (chunk 0, score=9.7378)
+    Error code HELIX-5021 means the API token has expired. Regenerate the token in Admin > Security and update the client configuration. Error code HELIX-4004 means the requested document was not found. Retry HELIX-5033 after checking the upstream service status.
+[2] Expense policy (chunk 0, score=-11.3839)
+    Travel expenses must be submitted within 30 days of the trip. Receipts are required for expenses above 25 dollars. Meals are reimbursed up to 60 dollars per day during business travel.
+```
+
+Ask the same question as tenant 102. Tenant 102's leave policy has 25 days,
+not tenant 101's 20 days - the filter lives in the `WHERE` clause, not in a
+post-filter:
+
+```bash
+uv run python rag.py ask --tenant 102 "How many days of annual leave do I get?" --mode hybrid --k 2
+```
+
+```text
+tenant=102 mode=hybrid rerank=False k=2
+[1] Leave policy (chunk 0, score=0.0164)
+    Globex employees receive 25 days of annual leave each year. Unused leave expires at the end of the calendar year and cannot be carried over. Submit requests through the Globex people portal.
+[2] Security policy (chunk 0, score=0.0161)
+    Globex passwords must be rotated every 90 days and must be at least 16 characters long. Multi-factor authentication is mandatory for all employees and contractors.
+```
+
+Evaluate dense, sparse, hybrid and hybrid plus reranking retrieval on the
+sample question set:
+
+```bash
+uv run python rag.py eval --tenant 101 --k 3 --rerank
+```
+
+```text
+mode=dense         precision@3=0.33 recall@3=1.00 avg_latency=27.6ms
+mode=sparse        precision@3=0.33 recall@3=1.00 avg_latency=0.6ms
+mode=hybrid        precision@3=0.33 recall@3=1.00 avg_latency=6.4ms
+mode=hybrid+rerank precision@3=0.33 recall@3=1.00 avg_latency=609.2ms
+tenant isolation: retrieve() rejected any cross-tenant row; 3 rows belong to other tenants
+```
+
+There is one relevant document per test question here, so precision@3 has a
+ceiling of 0.33; recall@3 is 1.00 when the right document is inside the top
+three. Use `--k 1` to see precision@1 and add roughly 50 questions per tenant
+to make the comparison meaningful. The latency column shows the cost of
+reranking: a larger candidate set improves accuracy only if the reranker is
+worth its latency.
+
+To generate a grounded answer with citations, start Ollama and pull a model:
+
+```bash
+ollama pull llama3.2
+uv run python rag.py ask --tenant 101 "What does HELIX-5021 mean?" --k 2 --generate
+```
+
+The generation step sends only the retrieved chunks to the model and asks for
+inline citations such as `[1]`. If Ollama is not running or the model is not
+installed, the retrieval output still prints and the script reports that
+generation is unavailable.
+
+To ingest your own text file:
+
+```bash
+uv run python rag.py ingest --tenant 101 --title "Onboarding guide" --file onboarding.txt
+```
+
+To expose the retrieval API over HTTP:
+
+```bash
+uv run uvicorn api:app --port 8000
+curl -s http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id": 101, "question": "What does HELIX-5021 mean?", "k": 1, "rerank": false}'
+```
+
+Stop PostgreSQL when you are finished:
+
+```bash
+docker compose down -v
+```
+
+### 15.4 Suggested project structure
+
+The production layout from the original assignment is below; the compact lab
+above collapses it into `rag.py` so every moving part is visible in one file.
+Use this tree when you split the lab into modules:
 
 ```plaintext
 advanced-rag/
@@ -1406,11 +2147,11 @@ advanced-rag/
 └── README.md
 ```
 
-### 15.3 Implementation phases
+### 15.5 Implementation phases
 
 **Phase 1 – Basic ingestion**
 
-- Load PDF documents.
+- Load documents.
 - Extract text.
 - Preserve page numbers.
 - Split text into chunks.

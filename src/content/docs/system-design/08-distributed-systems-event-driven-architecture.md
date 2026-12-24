@@ -666,7 +666,7 @@ You can use `confluent-kafka` for Python.
 Install:
 
 ```bash
-pip install confluent-kafka
+uv add confluent-kafka
 ```
 
 Producer:
@@ -1821,112 +1821,274 @@ This is the kind of reasoning I expect in a senior-level architecture interview.
 
 ## 15. Practical Python implementation
 
-Let's implement a small version of an event-driven document processing workflow.
+Let's implement a complete, runnable version of the event-driven document
+processing workflow. Everything you need is in this section: the dependency
+setup, the API producer, the worker consumer, and the commands to run them.
+Copy each file into a folder with the name shown and run the commands.
 
 We'll use:
 
 - FastAPI as the producer.
 - Redis Streams as a lightweight message-streaming component.
-- Python worker as the consumer.
-- PostgreSQL as the production-style persistent store in the conceptual design.
+- A Python worker as the consumer, using a consumer group so it can retry and
+  reclaim pending messages.
+- A dead-letter stream for events that exhaust their retries.
 
-For this exercise, we'll use Redis Streams to keep the implementation manageable. Remember, Redis Streams is not a replacement for Kafka in every workload.
+For this exercise, we'll use Redis Streams to keep the implementation
+manageable. Remember, Redis Streams is not a replacement for Kafka in every
+workload.
 
-### 15.1 Install dependencies
+### 15.1 Setup
+
+Create a project, add the dependencies, and start Redis with Docker:
 
 ```bash
-pip install fastapi uvicorn redis
+uv init day3-pipeline
+cd day3-pipeline
+uv add fastapi uvicorn redis
+docker run --rm --name day3-redis -p 6379:6379 -d redis:7-alpine
 ```
 
-### 15.2 Producer — FastAPI
+### 15.2 Producer — `producer.py`
+
+Save this file as `producer.py`. It exposes `POST /documents` and writes one
+`DocumentUploaded` event to the `document-events` stream with `XADD`.
 
 ```python
-from fastapi import FastAPI
-from redis.asyncio import Redis
+from __future__ import annotations
+
 from uuid import uuid4
 
-app = FastAPI()
+from fastapi import FastAPI
+from redis.asyncio import Redis
 
-redis = Redis(
-    host="localhost",
-    port=6379,
-    decode_responses=True
-)
+STREAM = "document-events"
+
+redis: Redis = Redis(host="localhost", port=6379, decode_responses=True)
+app = FastAPI(title="Document ingestion producer")
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
 
 @app.post("/documents")
-async def upload_document(document_id: int):
+async def upload_document(document_id: int, fail: bool = False) -> dict[str, str]:
     event_id = str(uuid4())
     event = {
         "event_id": event_id,
         "event_type": "DocumentUploaded",
-        "document_id": str(document_id)
+        "document_id": str(document_id),
+        "fail": "1" if fail else "0",
     }
-    message_id = await redis.xadd(
-        "document-events",
-        event
-    )
+    message_id = await redis.xadd(STREAM, event)
     return {
         "event_id": event_id,
         "message_id": message_id,
-        "status": "ACCEPTED"
+        "status": "ACCEPTED",
     }
 ```
 
-Here, `XADD` publishes an event to a Redis Stream.
+The optional `fail` query parameter exists only so you can trigger the
+failure path for the retry and dead-letter demonstration.
 
-### 15.3 Consumer — Background worker
+### 15.3 Consumer — `worker.py`
+
+Save this file as `worker.py`. The worker creates the consumer group, reads
+events with `XREADGROUP`, acknowledges successful work with `XACK`, retries a
+failed event up to three times, moves poison events to
+`document-events-dlq`, and skips duplicate `event_id` values using a
+processed-event key.
 
 ```python
+from __future__ import annotations
+
 import asyncio
+from datetime import datetime, timezone
+
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
-
-redis = Redis(
-    host="localhost",
-    port=6379,
-    decode_responses=True
-)
 
 STREAM = "document-events"
 GROUP = "document-workers"
 CONSUMER = "worker-1"
+DLQ = "document-events-dlq"
+MAX_ATTEMPTS = 3
 
-async def initialize_group():
+
+def log(message: str) -> None:
+    stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
+    print(f"[{stamp}] {message}", flush=True)
+
+
+async def initialize_group(redis: Redis) -> None:
     try:
-        await redis.xgroup_create(
-            STREAM,
-            GROUP,
-            id="0",
-            mkstream=True
-        )
+        await redis.xgroup_create(STREAM, GROUP, id="0", mkstream=True)
     except ResponseError as error:
         if "BUSYGROUP" not in str(error):
             raise
 
-async def process_document(event: dict):
+
+async def process_document(event: dict[str, str]) -> None:
     document_id = event["document_id"]
+    if event.get("fail") == "1":
+        raise RuntimeError(f"simulated OCR failure for document {document_id}")
+    await asyncio.sleep(0.05)
+    log(f"processed document {document_id} (event {event['event_id']})")
+
+
+async def handle_message(
+    redis: Redis, message_id: str, fields: dict[str, str]
+) -> None:
+    event_id = fields["event_id"]
+    processed_key = f"processed:{event_id}"
+
+    if await redis.exists(processed_key):
+        log(f"duplicate event {event_id}; skipping")
+        await redis.xack(STREAM, GROUP, message_id)
+        return
+
+    attempts = int(fields.get("attempt", "0")) + 1
+
+    try:
+        await process_document(fields)
+    except Exception as error:
+        if attempts < MAX_ATTEMPTS:
+            retry_fields = {
+                **fields,
+                "attempt": str(attempts),
+                "last_error": str(error),
+            }
+            await redis.xadd(STREAM, retry_fields)
+            log(f"retry {attempts}/{MAX_ATTEMPTS} scheduled for event {event_id}")
+        else:
+            dead_fields = {
+                **fields,
+                "attempts": str(attempts),
+                "error": str(error),
+            }
+            await redis.xadd(DLQ, dead_fields)
+            log(f"event {event_id} moved to {DLQ} after {attempts} attempts")
+        await redis.xack(STREAM, GROUP, message_id)
+        return
+
+    await redis.set(processed_key, "1", ex=86_400)
+    await redis.xack(STREAM, GROUP, message_id)
+    log(f"acknowledged event {event_id}")
+
+
+async def recover_pending(redis: Redis) -> list[tuple[str, dict[str, str]]]:
+    """Reclaim messages left pending by a crashed worker."""
+    try:
+        result = await redis.xautoclaim(
+            STREAM, GROUP, CONSUMER, min_idle_time=60_000, start_id="0-0", count=10
+        )
+    except ResponseError:
+        return []
+    messages = result[1] or []
+    return [(mid, fields) for mid, fields in messages if fields is not None]
+
+
+async def main() -> None:
+    redis: Redis = Redis(host="localhost", port=6379, decode_responses=True)
+    await initialize_group(redis)
+    log(f"worker listening on {STREAM}")
+
+    try:
+        while True:
+            for message_id, fields in await recover_pending(redis):
+                await handle_message(redis, message_id, fields)
+
+            batches = await redis.xreadgroup(
+                GROUP, CONSUMER, streams={STREAM: ">"}, count=10, block=2_000
+            )
+            if not batches:
+                continue
+            for _, messages in batches:
+                for message_id, fields in messages:
+                    await handle_message(redis, message_id, fields)
+    finally:
+        await redis.aclose()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log("worker stopped")
+```
+
+### 15.4 Run the producer and consumer
+
+Open three terminals in the `day3-pipeline` folder.
+
+Terminal 1 — start the FastAPI producer:
+
+```bash
+uv run uvicorn producer:app --port 8000
+```
+
+Terminal 2 — start the background worker:
+
+```bash
+uv run python worker.py
+```
+
+Terminal 3 — submit one normal document and one that fails processing:
+
+```bash
+curl -s -X POST "http://127.0.0.1:8000/documents?document_id=123"
+curl -s -X POST "http://127.0.0.1:8000/documents?document_id=999&fail=true"
+```
+
+The worker prints output like this. The normal event is processed and
+acknowledged; the failing event exhausts its three attempts and lands in the
+dead-letter stream:
+
+```text
+[15:48:44] worker listening on document-events
+[15:48:47] processed document 123 (event 47f79368-f25e-4123-afdb-294128b37a8c)
+[15:48:47] acknowledged event 47f79368-f25e-4123-afdb-294128b37a8c
+[15:48:47] retry 1/3 scheduled for event 332b57d6-2dc0-4a97-bd1b-813a319f667a
+[15:48:47] retry 2/3 scheduled for event 332b57d6-2dc0-4a97-bd1b-813a319f667a
+[15:48:47] event 332b57d6-2dc0-4a97-bd1b-813a319f667a moved to document-events-dlq after 3 attempts
+```
+
+Inspect the dead-letter stream from another terminal:
+
+```bash
+docker exec day3-redis redis-cli XLEN document-events-dlq
+docker exec day3-redis redis-cli XRANGE document-events-dlq - +
+```
+
+Stop Redis when you are finished:
+
+```bash
+docker rm -f day3-redis
 ```
 
 #### What is happening here?
 
-1. FastAPI publishes a message.
+1. FastAPI publishes a message with `XADD`.
 2. Redis Stream stores the message.
-3. Worker reads the message through a consumer group.
-4. Worker processes the document.
-5. Worker acknowledges successful processing using `XACK`.
+3. The worker reads the message through a consumer group with `XREADGROUP`.
+4. The worker processes the document.
+5. The worker records the processed `event_id` and acknowledges the message
+   with `XACK`.
+6. A failing event is retried and, after three attempts, moved to the
+   dead-letter stream.
+7. `XAUTOCLAIM` reclaims messages that were delivered to a crashed worker and
+   left pending.
 
-An unacknowledged message remains pending in the consumer group's pending-entry list.
+An unacknowledged message remains pending in the consumer group's pending-entry
+list.
 
-For production, you must also implement:
-
-- Pending message recovery using `XAUTOCLAIM` or `XCLAIM`.
-- Retry tracking.
-- Dead-letter handling.
-- Idempotency.
-- Graceful shutdown.
-- Monitoring and alerting.
-
-This is a learning implementation, not a complete production queue system.
+For production, use a durable idempotency table in the same database
+transaction as the business update, and add monitoring and alerting on stream
+length, pending count and dead-letter depth. The Redis key used here is a
+learning stand-in, not a cross-service transaction. This is a learning
+implementation, not a complete production queue system.
 
 ---
 

@@ -255,7 +255,7 @@ def run_agent(
 
 `call_llm_for_decision()` is intentionally a placeholder. It represents the model call that selects an action.
 
-This example illustrates the control loop, not a production-ready agent. A real implementation also needs schema validation, timeouts, exception handling, authorisation, retry limits and execution tracing.
+This example illustrates the control loop, not a production-ready agent. A real implementation also needs schema validation, timeouts, exception handling, authorisation, retry limits and execution tracing. The complete runnable version with three tools, validation and logging is `tool_agent.py` in [section 12](#12-practical-assignments-for-day-6).
 
 ### 3.3 Why max_steps matters
 
@@ -697,10 +697,24 @@ flowchart TD
 
 ### 8.2 LangGraph implementation
 
-First, define the state.
+Save this complete script as `deterministic_graph.py`, install LangGraph and
+run it:
+
+```bash
+uv add langgraph
+uv run python deterministic_graph.py
+```
 
 ```python
+"""A complete deterministic LangGraph workflow for the Day 6 support example.
+
+    uv add langgraph
+    uv run python deterministic_graph.py
+"""
+
 from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
 
 
 class SupportState(TypedDict):
@@ -710,28 +724,18 @@ class SupportState(TypedDict):
     knowledge: list[str]
     analysis: str
     response: str
-```
 
-Define nodes:
 
-```python
-def retrieve_ticket(
-    state: SupportState,
-) -> dict:
-
+def retrieve_ticket(state: SupportState) -> dict:
     ticket = {
         "id": state["ticket_id"],
         "description": "Application is responding slowly",
         "status": "open",
     }
-
     return {"ticket_data": ticket}
 
 
-def retrieve_knowledge(
-    state: SupportState,
-) -> dict:
-
+def retrieve_knowledge(state: SupportState) -> dict:
     return {
         "knowledge": [
             "Check application CPU utilisation",
@@ -740,67 +744,47 @@ def retrieve_knowledge(
     }
 
 
-def analyse_issue(
-    state: SupportState,
-) -> dict:
-
+def analyse_issue(state: SupportState) -> dict:
     analysis = (
         f"Ticket: {state['ticket_data']}. "
         f"Knowledge: {state.get('knowledge', [])}"
     )
-
     return {"analysis": analysis}
 
 
-def generate_response(
-    state: SupportState,
-) -> dict:
+def generate_response(state: SupportState) -> dict:
+    return {"response": f"Investigation summary: {state['analysis']}"}
 
-    return {
-        "response": (
-            f"Investigation summary: {state['analysis']}"
-        )
-    }
-```
-
-Create the graph:
-
-```python
-from langgraph.graph import (
-    StateGraph,
-    START,
-    END,
-)
 
 builder = StateGraph(SupportState)
-
 builder.add_node("retrieve_ticket", retrieve_ticket)
 builder.add_node("retrieve_knowledge", retrieve_knowledge)
 builder.add_node("analyse_issue", analyse_issue)
 builder.add_node("generate_response", generate_response)
-
 builder.add_edge(START, "retrieve_ticket")
 builder.add_edge("retrieve_ticket", "retrieve_knowledge")
 builder.add_edge("retrieve_knowledge", "analyse_issue")
 builder.add_edge("analyse_issue", "generate_response")
 builder.add_edge("generate_response", END)
-
 graph = builder.compile()
+
+
+if __name__ == "__main__":
+    result = graph.invoke({
+        "question": "Investigate this issue",
+        "ticket_id": 101,
+        "ticket_data": {},
+        "knowledge": [],
+        "analysis": "",
+        "response": "",
+    })
+    print(result["response"])
 ```
 
-Invoke:
+The output is:
 
-```python
-result = graph.invoke({
-    "question": "Investigate this issue",
-    "ticket_id": 101,
-    "ticket_data": {},
-    "knowledge": [],
-    "analysis": "",
-    "response": "",
-})
-
-print(result["response"])
+```text
+Investigation summary: Ticket: {'id': 101, 'description': 'Application is responding slowly', 'status': 'open'}. Knowledge: ['Check application CPU utilisation', 'Check database query latency']
 ```
 
 This is a deterministic graph, not yet an autonomous agent. We have explicitly defined the execution path.
@@ -1015,6 +999,12 @@ Hands-on learning
 
 You should spend a meaningful portion of today implementing these.
 
+The complete runnable reference implementations for Assignments 1–3 are
+included in this section. Both scripts use a deterministic planner so they run
+offline without an API key; the tool loop, validation, logging, graph routing
+and human-approval interrupt are the real machinery you would keep when you
+swap in a model call.
+
 ### Assignment 1 – Build a tool-calling agent
 
 Create a Python application that exposes three tools:
@@ -1039,6 +1029,258 @@ Requirements:
 - Handle invalid tool calls.
 - Limit execution to five steps.
 - Log every tool invocation.
+
+
+#### Full script — `tool_agent.py`
+
+Save this as `tool_agent.py` and run it with no arguments to exercise all four
+questions, or pass your own question:
+
+```bash
+uv run python tool_agent.py
+uv run python tool_agent.py "Investigate why ticket 101 is unresolved"
+```
+
+<details>
+<summary><code>tool_agent.py</code> — full script (Assignment 1)</summary>
+
+```python
+"""Day 6, Assignment 1: a complete tool-calling agent loop.
+
+    uv run python tool_agent.py
+    uv run python tool_agent.py "Investigate why ticket 101 is unresolved"
+
+The planner is a deterministic stand-in for an LLM so this script runs
+offline. It returns the same decision dictionary a model would return:
+{"action": "finish"|"tool", "tool": "...", "arguments": {...}, ...}.
+Swap `call_llm_for_decision` for a real model call in production.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from typing import Any, Callable
+
+TICKETS: dict[int, dict[str, Any]] = {
+    101: {
+        "id": 101,
+        "subject": "VPN disconnects every few minutes",
+        "status": "open",
+        "priority": "high",
+        "customer_id": "C-42",
+        "description": "VPN drops after about five minutes on the corporate network.",
+    },
+    102: {
+        "id": 102,
+        "subject": "Password reset email not arriving",
+        "status": "open",
+        "priority": "normal",
+        "customer_id": "C-17",
+        "description": "Reset link never reaches the user's inbox.",
+    },
+    103: {
+        "id": 103,
+        "subject": "Laptop replacement request",
+        "status": "closed",
+        "priority": "normal",
+        "customer_id": "C-42",
+        "description": "Replacement laptop shipped and delivered.",
+    },
+}
+
+KNOWLEDGE_BASE = [
+    "VPN disconnect troubleshooting: check firewall idle timeout and client MTU.",
+    "Password reset email troubleshooting: check spam quarantine and SMTP logs.",
+    "Laptop replacement policy: manager approval is required before shipping.",
+]
+
+Tool = Callable[..., dict[str, Any]]
+
+
+def log(event: str, payload: dict[str, Any]) -> None:
+    print(f"[{event}] {json.dumps(payload, default=str, sort_keys=True)}")
+
+
+def search_tickets(status: str | None = None, priority: str | None = None) -> dict[str, Any]:
+    """Search tickets by status and/or priority."""
+    matches = []
+    for ticket in TICKETS.values():
+        if status and ticket["status"] != status:
+            continue
+        if priority and ticket["priority"] != priority:
+            continue
+        matches.append({"id": ticket["id"], "subject": ticket["subject"], "status": ticket["status"]})
+    return {"tickets": matches}
+
+
+def get_ticket_details(ticket_id: int) -> dict[str, Any]:
+    """Return one ticket's full details."""
+    if not isinstance(ticket_id, int):
+        raise ValueError("ticket_id must be an integer")
+    ticket = TICKETS.get(ticket_id)
+    if ticket is None:
+        raise ValueError(f"ticket {ticket_id} not found")
+    return {"ticket": ticket}
+
+
+def search_knowledge_base(query: str) -> dict[str, Any]:
+    """Return knowledge-base articles matching the query words."""
+    terms = {w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 2}
+    matches = [
+        article
+        for article in KNOWLEDGE_BASE
+        if terms & set(re.findall(r"[a-z0-9]+", article.lower()))
+    ]
+    return {"articles": matches[:3]}
+
+
+TOOLS: dict[str, Tool] = {
+    "search_tickets": search_tickets,
+    "get_ticket_details": get_ticket_details,
+    "search_knowledge_base": search_knowledge_base,
+}
+
+EXPECTED_ARGS: dict[str, set[str]] = {
+    "search_tickets": {"status", "priority"},
+    "get_ticket_details": {"ticket_id"},
+    "search_knowledge_base": {"query"},
+}
+
+
+def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Validate and execute one tool call; invalid calls become observations."""
+    log("tool_call", {"tool": name, "arguments": arguments})
+    try:
+        if name not in TOOLS:
+            raise ValueError(f"unknown tool: {name}")
+        unknown = set(arguments) - EXPECTED_ARGS[name]
+        if unknown:
+            raise ValueError(f"unexpected arguments for {name}: {sorted(unknown)}")
+        result = TOOLS[name](**arguments)
+        log("tool_result", {"tool": name, "result": result})
+        return result
+    except (TypeError, ValueError) as error:
+        failure = {"error": str(error)}
+        log("tool_error", {"tool": name, "error": str(error)})
+        return failure
+
+
+def ticket_id_from_text(text: str) -> int | None:
+    match = re.search(r"\b(\d{3,})\b", text)
+    return int(match.group(1)) if match else None
+
+
+def call_llm_for_decision(state: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic stand-in for the model's next-action decision."""
+    goal = state["goal"].lower()
+    observations = state["observations"]
+    ticket_id = ticket_id_from_text(goal)
+
+    if ticket_id is None and not any(o.get("result", {}).get("tickets") for o in observations):
+        if "open" in goal or "tickets" in goal:
+            return {"action": "tool", "tool": "search_tickets", "arguments": {"status": "open"}}
+        return {
+            "action": "finish",
+            "answer": "I need a ticket ID or a search filter before I can look this up. "
+                      "Which ticket number should I investigate?",
+        }
+
+    if not any(o.get("tool") == "get_ticket_details" for o in observations):
+        if ticket_id is not None:
+            return {
+                "action": "tool",
+                "tool": "get_ticket_details",
+                "arguments": {"ticket_id": ticket_id},
+            }
+        first = next(
+            (
+                o["result"]["tickets"][0]["id"]
+                for o in observations
+                if o.get("result", {}).get("tickets")
+            ),
+            None,
+        )
+        if first is not None:
+            return {
+                "action": "tool",
+                "tool": "get_ticket_details",
+                "arguments": {"ticket_id": first},
+            }
+
+    ticket = next(
+        (o["result"]["ticket"] for o in observations if o.get("tool") == "get_ticket_details"),
+        None,
+    )
+    wants_docs = any(word in goal for word in ("investigate", "why", "unresolved", "documentation", "relevant"))
+    if ticket and wants_docs and not any(o.get("tool") == "search_knowledge_base" for o in observations):
+        return {
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "arguments": {"query": f"{ticket['subject']} {ticket['description']}"},
+        }
+
+    if ticket:
+        docs = next(
+            (o["result"]["articles"] for o in observations if o.get("tool") == "search_knowledge_base"),
+            [],
+        )
+        answer = f"Ticket {ticket['id']}: {ticket['subject']} ({ticket['status']}, {ticket['priority']})."
+        if docs:
+            answer += " Relevant article: " + docs[0]
+        return {"action": "finish", "answer": answer}
+
+    return {"action": "finish", "answer": "I could not find a matching ticket."}
+
+
+def run_agent(user_goal: str, max_steps: int = 5) -> str:
+    state: dict[str, Any] = {"goal": user_goal, "observations": []}
+    log("start", {"goal": user_goal, "max_steps": max_steps})
+
+    for step in range(1, max_steps + 1):
+        decision = call_llm_for_decision(state)
+        log("decision", {"step": step, **decision})
+
+        if decision["action"] == "finish":
+            log("finish", {"step": step, "answer": decision["answer"]})
+            return decision["answer"]
+
+        if decision["action"] != "tool":
+            state["observations"].append({"error": f"invalid action: {decision['action']}"})
+            continue
+
+        result = execute_tool(decision["tool"], decision.get("arguments", {}))
+        state["observations"].append({"tool": decision["tool"], "result": result})
+
+    log("max_steps", {"max_steps": max_steps})
+    return "Maximum execution steps reached."
+
+
+if __name__ == "__main__":
+    examples = [
+        "Find ticket 101.",
+        "Investigate why ticket 101 is unresolved.",
+        "Show me all open tickets.",
+        "I don't know the ticket ID. Help me find it.",
+    ]
+    questions = sys.argv[1:] or examples
+    for question in questions:
+        print(f"\n=== {question} ===")
+        print("Answer:", run_agent(question))
+```
+
+</details>
+
+Example output for `Find ticket 101.`:
+
+```text
+=== Find ticket 101. ===
+[decision] {... "arguments": {"ticket_id": 101}, "step": 1, "tool": "get_ticket_details"}
+[tool_call] {"arguments": {"ticket_id": 101}, "tool": "get_ticket_details"}
+[finish] {"answer": "Ticket 101: VPN disconnects every few minutes (open, high).", "step": 2}
+Answer: Ticket 101: VPN disconnects every few minutes (open, high).
+```
 
 ### Assignment 2 – Build a LangGraph agent
 
@@ -1068,6 +1310,268 @@ Suppose the agent wants to close a ticket.
 The execution should pause for approval before the ticket-update tool is executed.
 
 Learn LangGraph's interrupt and resume capabilities.
+
+
+#### Full script — `langgraph_agent.py`
+
+Keep `tool_agent.py` in the same folder, add LangGraph, save this file as
+`langgraph_agent.py`, and run it:
+
+```bash
+uv add langgraph
+uv run python langgraph_agent.py
+```
+
+<details>
+<summary><code>langgraph_agent.py</code> — full script (Assignments 2 and 3)</summary>
+
+```python
+"""Day 6, Assignments 2 and 3: a LangGraph support agent with human approval.
+
+    uv run python langgraph_agent.py
+
+This file imports the tools and ticket fixtures from tool_agent.py, so keep
+both files in the same folder. The planner is deterministic so the script
+runs offline; replace `decide_next_action` with a model call in production.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, TypedDict
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+from tool_agent import TICKETS, execute_tool, log
+
+
+class SupportState(TypedDict):
+    question: str
+    ticket_id: int | None
+    ticket_data: dict[str, Any]
+    knowledge: list[str]
+    analysis: str
+    approved: bool | None
+    response: str
+    steps: int
+    next_action: str
+
+
+def tool_update_ticket(ticket_id: int, status: str) -> dict[str, Any]:
+    """A write tool: update a ticket's status. Called only after approval."""
+    log("tool_call", {"tool": "update_ticket", "arguments": {"ticket_id": ticket_id, "status": status}})
+    ticket = TICKETS.get(ticket_id)
+    if ticket is None:
+        raise ValueError(f"ticket {ticket_id} not found")
+    ticket["status"] = status
+    result = {"ticket": dict(ticket)}
+    log("tool_result", {"tool": "update_ticket", "result": result})
+    return result
+
+
+def ticket_id_from_question(question: str) -> int | None:
+    match = re.search(r"\b(\d{3,})\b", question)
+    return int(match.group(1)) if match else None
+
+
+def decide_next_action(state: SupportState) -> str:
+    question = state["question"].lower()
+    ticket_id = state.get("ticket_id") or ticket_id_from_question(question)
+
+    if state["steps"] >= 5:
+        return "__end__"
+    if ticket_id is None:
+        return "ask_clarification"
+    if not state.get("ticket_data"):
+        return "retrieve_ticket"
+    if any(word in question for word in ("documentation", "relevant", "investigate", "why", "unresolved")) and not state.get("knowledge"):
+        return "retrieve_knowledge"
+    if "close" in question:
+        if state["ticket_data"].get("status") == "closed":
+            return "__end__"
+        if state.get("approved") is None:
+            return "approval"
+        if state["approved"] is True:
+            return "close_ticket"
+        return "rejected"
+    return "__end__"
+
+
+def planner(state: SupportState) -> dict[str, Any]:
+    action = decide_next_action(state)
+    update: dict[str, Any] = {"next_action": action}
+
+    if action == "ask_clarification":
+        update["response"] = (
+            "I need a ticket ID before looking anything up. "
+            "Which ticket number should I investigate?"
+        )
+    elif action == "__end__":
+        ticket = state.get("ticket_data", {})
+        if state["steps"] >= 5:
+            update["response"] = "Maximum execution steps reached."
+        elif "close" in state["question"].lower() and state["ticket_data"].get("status") == "closed" and state.get("approved") is not None:
+            update["response"] = f"Ticket {ticket['id']} has been closed."
+        elif ticket:
+            answer = f"Ticket {ticket['id']}: {ticket['subject']} ({ticket['status']}, {ticket['priority']})."
+            if state.get("knowledge"):
+                answer += " " + state["analysis"]
+            update["response"] = answer
+        else:
+            update["response"] = "I could not complete the request."
+    elif action == "rejected":
+        update["response"] = f"Ticket {state['ticket_data']['id']} was not closed; approval was declined."
+        update["next_action"] = "__end__"
+    return update
+
+
+def retrieve_ticket(state: SupportState) -> dict[str, Any]:
+    ticket_id = state.get("ticket_id") or ticket_id_from_question(state["question"])
+    assert ticket_id is not None
+    result = execute_tool("get_ticket_details", {"ticket_id": ticket_id})
+    ticket = result.get("ticket", {})
+    return {
+        "ticket_id": ticket_id,
+        "ticket_data": ticket,
+        "steps": state["steps"] + 1,
+    }
+
+
+def retrieve_knowledge(state: SupportState) -> dict[str, Any]:
+    ticket = state["ticket_data"]
+    query = f"{ticket['subject']} {ticket['description']}"
+    result = execute_tool("search_knowledge_base", {"query": query})
+    articles = result.get("articles", [])
+    analysis = (
+        f"Relevant documentation: {articles[0]}"
+        if articles
+        else "No matching knowledge-base article found."
+    )
+    return {
+        "knowledge": articles,
+        "analysis": analysis,
+        "steps": state["steps"] + 1,
+    }
+
+
+def approval(state: SupportState) -> dict[str, Any]:
+    decision = interrupt({
+        "action": "close_ticket",
+        "ticket_id": state["ticket_id"],
+        "question": state["question"],
+    })
+    return {"approved": bool(decision), "steps": state["steps"] + 1}
+
+
+def close_ticket(state: SupportState) -> dict[str, Any]:
+    assert state["ticket_id"] is not None
+    result = tool_update_ticket(state["ticket_id"], "closed")
+    return {
+        "ticket_data": result["ticket"],
+        "steps": state["steps"] + 1,
+    }
+
+
+def build_graph():
+    builder = StateGraph(SupportState)
+    builder.add_node("planner", planner)
+    builder.add_node("retrieve_ticket", retrieve_ticket)
+    builder.add_node("retrieve_knowledge", retrieve_knowledge)
+    builder.add_node("approval", approval)
+    builder.add_node("close_ticket", close_ticket)
+
+    builder.add_edge(START, "planner")
+    routes = {
+        "retrieve_ticket": "retrieve_ticket",
+        "retrieve_knowledge": "retrieve_knowledge",
+        "approval": "approval",
+        "close_ticket": "close_ticket",
+        "ask_clarification": END,
+        "rejected": END,
+        "__end__": END,
+    }
+    builder.add_conditional_edges("planner", lambda state: state["next_action"], routes)
+    for node in ("retrieve_ticket", "retrieve_knowledge", "approval", "close_ticket"):
+        builder.add_edge(node, "planner")
+    return builder.compile(checkpointer=InMemorySaver())
+
+
+def new_state(question: str) -> SupportState:
+    return {
+        "question": question,
+        "ticket_id": None,
+        "ticket_data": {},
+        "knowledge": [],
+        "analysis": "",
+        "approved": None,
+        "response": "",
+        "steps": 0,
+        "next_action": "",
+    }
+
+
+def run_tests() -> None:
+    graph = build_graph()
+    questions = [
+        "Find ticket 101.",
+        "Find ticket 101 and retrieve relevant documentation.",
+        "Investigate why ticket 101 is unresolved.",
+        "I don't know the ticket ID. Help me find it.",
+    ]
+    for index, question in enumerate(questions, start=1):
+        config = {"configurable": {"thread_id": f"case-{index}"}}
+        result = graph.invoke(new_state(question), config)
+        print(f"\n=== {question} ===")
+        print("Answer:", result["response"])
+
+    print("\n=== Human approval: approve ===")
+    config = {"configurable": {"thread_id": "approval-yes"}}
+    result = graph.invoke(new_state("Close ticket 102."), config)
+    print("Paused at:", result.get("__interrupt__"))
+    result = graph.invoke(Command(resume=True), config)
+    print("Answer:", result["response"])
+    print("Ticket 102 status:", TICKETS[102]["status"])
+
+    print("\n=== Human approval: reject ===")
+    TICKETS[102]["status"] = "open"
+    config = {"configurable": {"thread_id": "approval-no"}}
+    result = graph.invoke(new_state("Close ticket 102."), config)
+    print("Paused at:", result.get("__interrupt__"))
+    result = graph.invoke(Command(resume=False), config)
+    print("Answer:", result["response"])
+    print("Ticket 102 status:", TICKETS[102]["status"])
+
+
+if __name__ == "__main__":
+    run_tests()
+```
+
+</details>
+
+The script runs all four test requests plus both human-approval outcomes. The
+fourth request produces:
+
+```text
+=== I don't know the ticket ID. Help me find it. ===
+Answer: I need a ticket ID before looking anything up. Which ticket number should I investigate?
+```
+
+The approval test pauses at the `interrupt()` and resumes with
+`Command(resume=True)` or `Command(resume=False)`:
+
+```text
+=== Human approval: approve ===
+Paused at: [Interrupt(value={'action': 'close_ticket', 'ticket_id': 102, ...})]
+Answer: Ticket 102 has been closed.
+Ticket 102 status: closed
+
+=== Human approval: reject ===
+Paused at: [Interrupt(value={'action': 'close_ticket', 'ticket_id': 102, ...})]
+Answer: Ticket 102 was not closed; approval was declined.
+Ticket 102 status: open
+```
 
 ### Assignment 4 – Architecture design
 
