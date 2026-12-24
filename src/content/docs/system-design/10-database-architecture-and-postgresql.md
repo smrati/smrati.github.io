@@ -1749,6 +1749,31 @@ This is the kind of reasoning you should demonstrate in your interviews.
 
 I want you to complete three assignments.
 
+The first two assignments are runnable from this article. Start PostgreSQL
+with the pgvector extension once:
+
+```bash
+docker run --rm --name day4-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d pgvector/pgvector:pg16
+```
+
+Wait until `pg_isready` reports ready:
+
+```bash
+docker exec day4-pg pg_isready -U postgres
+```
+
+Set the connection string used by the commands below:
+
+```bash
+export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/postgres"
+```
+
+Stop and remove the container when you are finished:
+
+```bash
+docker rm -f day4-pg
+```
+
 ### Assignment 1 — PostgreSQL performance lab
 
 Create a table with at least 1 million records.
@@ -1789,6 +1814,106 @@ WHERE city = 'Delhi';
 
 **Deliverable:** A short performance report containing execution plans and observations.
 
+
+#### Full script — `01_performance_lab.sql`
+
+Save this as `01_performance_lab.sql`, then run it against the Docker
+PostgreSQL instance:
+
+```bash
+psql "$DATABASE_URL" -f 01_performance_lab.sql
+```
+
+<details>
+<summary><code>01_performance_lab.sql</code> — full script</summary>
+
+```sql
+\timing on
+
+DROP TABLE IF EXISTS users;
+CREATE TABLE users (
+    user_id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    city TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+\echo '== Creating 1,000,000 rows =='
+INSERT INTO users (name, email, city, created_at)
+SELECT
+    'User ' || g,
+    'user' || g || '@example.com',
+    (ARRAY['Delhi', 'Mumbai', 'Bengaluru', 'Pune', 'Chennai'])[1 + (g % 5)],
+    NOW() - ((g % 365) || ' days')::interval
+FROM generate_series(1, 1_000_000) AS g;
+ANALYZE users;
+
+\echo '== 1. Sequential scan without a secondary index =='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT *
+FROM users
+WHERE city = 'Delhi';
+
+\echo '== 2. B-tree index on city =='
+CREATE INDEX idx_users_city ON users (city);
+ANALYZE users;
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT *
+FROM users
+WHERE city = 'Delhi';
+
+\echo '== 3. Composite index on (city, created_at) =='
+DROP INDEX IF EXISTS idx_users_city;
+CREATE INDEX idx_users_city_created_at ON users (city, created_at);
+ANALYZE users;
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT user_id, email
+FROM users
+WHERE city = 'Delhi'
+ORDER BY created_at DESC
+LIMIT 20;
+
+\echo '== 4. Partial index for Delhi queries =='
+DROP INDEX IF EXISTS idx_users_city_created_at;
+CREATE INDEX idx_users_delhi ON users (created_at)
+WHERE city = 'Delhi';
+ANALYZE users;
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT user_id, email
+FROM users
+WHERE city = 'Delhi'
+ORDER BY created_at DESC
+LIMIT 20;
+
+\echo '== 5. Write cost with and without a secondary index =='
+DROP INDEX IF EXISTS idx_users_delhi;
+\timing on
+INSERT INTO users (name, email, city, created_at)
+SELECT
+    'NoIndex ' || g,
+    'noindex' || g || '@example.com',
+    'Delhi',
+    NOW()
+FROM generate_series(1, 100_000) AS g;
+
+CREATE INDEX idx_users_city ON users (city);
+INSERT INTO users (name, email, city, created_at)
+SELECT
+    'Indexed ' || g,
+    'indexed' || g || '@example.com',
+    'Delhi',
+    NOW()
+FROM generate_series(1, 100_000) AS g;
+```
+
+</details>
+
+The script creates one million rows, records plans without an index, adds a
+B-tree, composite and partial index, and compares 100,000-row inserts with and
+without a secondary index. On a typical laptop the unindexed insert is roughly
+twice as fast as the indexed insert; the exact timings depend on the machine.
+
 ### Assignment 2 — Database concurrency lab
 
 Create a bank account table.
@@ -1814,6 +1939,217 @@ Experiment with:
 6. Isolation levels.
 
 **Deliverable:** Explain how PostgreSQL prevents inconsistent updates and what happens when transactions conflict.
+
+
+#### Full script — `02_concurrency_lab.py`
+
+Add the driver and save this as `02_concurrency_lab.py`:
+
+```bash
+uv add "psycopg[binary]"
+uv run python 02_concurrency_lab.py
+```
+
+<details>
+<summary><code>02_concurrency_lab.py</code> — full script</summary>
+
+```python
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+import psycopg
+
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/postgres"
+)
+
+
+def connect() -> psycopg.Connection:
+    return psycopg.connect(DATABASE_URL, autocommit=False)
+
+
+def reset_accounts() -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS accounts (
+                account_id INT PRIMARY KEY,
+                balance NUMERIC(12, 2) NOT NULL
+            )
+            """
+        )
+        conn.execute("TRUNCATE accounts")
+        conn.execute(
+            "INSERT INTO accounts (account_id, balance) VALUES (1, 1000), (2, 1000)"
+        )
+        conn.commit()
+
+
+def balance(account_id: int) -> str:
+    with connect() as conn:
+        value = conn.execute(
+            "SELECT balance FROM accounts WHERE account_id = %s", (account_id,)
+        ).fetchone()
+        assert value is not None
+        return str(value[0])
+
+
+def lost_update_without_lock() -> None:
+    reset_accounts()
+    first, second = connect(), connect()
+    try:
+        first_balance = first.execute(
+            "SELECT balance FROM accounts WHERE account_id = 1"
+        ).fetchone()[0]
+        second_balance = second.execute(
+            "SELECT balance FROM accounts WHERE account_id = 1"
+        ).fetchone()[0]
+
+        first.execute(
+            "UPDATE accounts SET balance = %s WHERE account_id = 1",
+            (first_balance - 100,),
+        )
+        first.commit()
+        second.execute(
+            "UPDATE accounts SET balance = %s WHERE account_id = 1",
+            (second_balance - 100,),
+        )
+        second.commit()
+
+        print("== 1. Concurrent update without SELECT FOR UPDATE ==")
+        print(f"  two transactions read {first_balance} and {second_balance}")
+        print(f"  both subtract 100; final balance: {balance(1)} (expected 800)")
+    finally:
+        first.close()
+        second.close()
+
+
+def serialized_with_for_update() -> None:
+    reset_accounts()
+    first, second = connect(), connect()
+    print("\n== 2. SELECT FOR UPDATE serializes the two transactions ==")
+    result: dict[str, object] = {}
+
+    def second_transaction() -> None:
+        started = time.monotonic()
+        row = second.execute(
+            "SELECT balance FROM accounts WHERE account_id = 1 FOR UPDATE"
+        ).fetchone()
+        assert row is not None
+        waited = time.monotonic() - started
+        second.execute(
+            "UPDATE accounts SET balance = %s WHERE account_id = 1",
+            (row[0] - 100,),
+        )
+        second.commit()
+        result["waited"] = waited
+
+    try:
+        row = first.execute(
+            "SELECT balance FROM accounts WHERE account_id = 1 FOR UPDATE"
+        ).fetchone()
+        assert row is not None
+        first.execute(
+            "UPDATE accounts SET balance = %s WHERE account_id = 1",
+            (row[0] - 100,),
+        )
+
+        worker = threading.Thread(target=second_transaction)
+        worker.start()
+        time.sleep(0.5)
+        print(f"  second transaction is waiting for the row lock: {worker.is_alive()}")
+        first.commit()
+        worker.join()
+        print(f"  second transaction waited {result['waited']:.2f}s")
+        print(f"  both subtract 100; final balance: {balance(1)} (expected 800)")
+    finally:
+        first.close()
+        second.close()
+
+
+def deadlock_demo() -> None:
+    reset_accounts()
+    print("\n== 3. A deadlock is detected and one transaction is rolled back ==")
+    barriers = threading.Barrier(2)
+    errors: list[str] = []
+
+    def transfer(conn: psycopg.Connection, from_id: int, to_id: int) -> None:
+        try:
+            conn.execute(
+                "SELECT balance FROM accounts WHERE account_id = %s FOR UPDATE",
+                (from_id,),
+            )
+            barriers.wait()
+            conn.execute(
+                "SELECT balance FROM accounts WHERE account_id = %s FOR UPDATE",
+                (to_id,),
+            )
+            conn.commit()
+        except psycopg.errors.DeadlockDetected as error:
+            conn.rollback()
+            errors.append(type(error).__name__)
+        finally:
+            conn.close()
+
+    first, second = connect(), connect()
+    threads = [
+        threading.Thread(target=transfer, args=(first, 1, 2)),
+        threading.Thread(target=transfer, args=(second, 2, 1)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    print(f"  deadlock errors caught: {errors or ['none']}")
+    print("  one transaction rolled back; the other committed")
+
+
+def rollback_demo() -> None:
+    reset_accounts()
+    with connect() as conn:
+        try:
+            conn.execute(
+                "UPDATE accounts SET balance = balance - 100 WHERE account_id = 1"
+            )
+            raise RuntimeError("simulated application error after the update")
+        except RuntimeError:
+            conn.rollback()
+    print("\n== 4. Explicit rollback leaves the balance unchanged ==")
+    print(f"  account 1 balance after rollback: {balance(1)} (expected 1000)")
+
+
+if __name__ == "__main__":
+    print("Connected to", DATABASE_URL.rsplit("/", 1)[0] + "/...")
+    lost_update_without_lock()
+    serialized_with_for_update()
+    deadlock_demo()
+    rollback_demo()
+```
+
+</details>
+
+The runnable script demonstrates four outcomes from the assignment:
+
+```text
+== 1. Concurrent update without SELECT FOR UPDATE ==
+  two transactions read 1000.00 and 1000.00
+  both subtract 100; final balance: 900.00 (expected 800)
+
+== 2. SELECT FOR UPDATE serializes the two transactions ==
+  second transaction is waiting for the row lock: True
+  second transaction waited 0.57s
+  both subtract 100; final balance: 800.00 (expected 800)
+
+== 3. A deadlock is detected and one transaction is rolled back ==
+  deadlock errors caught: ['DeadlockDetected']
+  one transaction rolled back; the other committed
+
+== 4. Explicit rollback leaves the balance unchanged ==
+  account 1 balance after rollback: 1000.00 (expected 1000)
+```
 
 ### Assignment 3 — Design an AI database architecture
 

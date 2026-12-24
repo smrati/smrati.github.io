@@ -808,6 +808,125 @@ Use the provider's actual pricing and account for caching, retries, model select
 
 **Architect's mindset:** The cheapest architecture is not necessarily the best architecture. The objective is to meet business requirements at an acceptable total cost.
 
+
+### 10.2 Runnable lab — `day5_numbers.py`
+
+Save this script as `day5_numbers.py` and run it. It turns the numbers in this
+section into output you can defend: the downtime budget behind 99.9%, the daily
+and monthly token volumes, and the monthly token cost at the rates you pass in.
+
+```bash
+uv run python day5_numbers.py
+```
+
+<details>
+<summary><code>day5_numbers.py</code> — full script</summary>
+
+```python
+"""Day 5 lab: availability, token volume and LLM cost for the platform.
+
+    uv run python day5_numbers.py
+
+The defaults match the enterprise document intelligence platform used in the
+Day 5 lesson. Pass --input-rate and --output-rate using your provider's actual
+price per million tokens.
+"""
+
+from __future__ import annotations
+
+import argparse
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--availability", type=float, default=99.9,
+                        help="availability target as a percentage (default: 99.9)")
+    parser.add_argument("--queries-per-day", type=int, default=100_000)
+    parser.add_argument("--input-tokens", type=int, default=3_000,
+                        help="average input tokens per AI query")
+    parser.add_argument("--output-tokens", type=int, default=500,
+                        help="average output tokens per AI query")
+    parser.add_argument("--input-rate", type=float, default=3.0,
+                        help="USD per million input tokens (example default: 3.0)")
+    parser.add_argument("--output-rate", type=float, default=15.0,
+                        help="USD per million output tokens (example default: 15.0)")
+    parser.add_argument("--days-per-month", type=int, default=30)
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+
+    downtime_fraction = 1 - args.availability / 100
+    annual_minutes = 365 * 24 * 60 * downtime_fraction
+    monthly_minutes = args.days_per_month * 24 * 60 * downtime_fraction
+
+    print(f"== Availability target: {args.availability:g}% ==")
+    print(f"  annual downtime budget : {annual_minutes / 60:.2f} hours "
+          f"({annual_minutes:.1f} minutes)")
+    print(f"  monthly downtime budget: {monthly_minutes:.1f} minutes "
+          f"({args.days_per_month}-day month)")
+    print()
+
+    daily_input = args.queries_per_day * args.input_tokens
+    daily_output = args.queries_per_day * args.output_tokens
+    monthly_input = daily_input * args.days_per_month
+    monthly_output = daily_output * args.days_per_month
+    monthly_cost = (
+        monthly_input / 1_000_000 * args.input_rate
+        + monthly_output / 1_000_000 * args.output_rate
+    )
+
+    print(f"== AI query volume: {args.queries_per_day:,} queries/day ==")
+    print(f"  average rate            : {args.queries_per_day / 86_400:.2f} queries/sec")
+    print(f"  daily input tokens      : {daily_input / 1_000_000:.2f}M")
+    print(f"  daily output tokens     : {daily_output / 1_000_000:.2f}M")
+    print(f"  monthly input tokens    : {monthly_input / 1_000_000_000:.2f}B")
+    print(f"  monthly output tokens   : {monthly_output / 1_000_000_000:.2f}B")
+    print(f"  monthly token cost      : ${monthly_cost:,.2f}")
+    print("  (using the rates passed with --input-rate and --output-rate)")
+    print()
+
+    print("== What the numbers say ==")
+    print(f"  99.9% allows about {monthly_minutes:.0f} minutes of downtime per month;")
+    print("  an error budget is a design input, not a slogan.")
+    print(f"  {args.queries_per_day / 86_400:.2f} queries/sec on average is small;")
+    print("  the architecture is driven by peaks, ingestion and data volume.")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+</details>
+
+Example run with the default targets and example token rates:
+
+```text
+== Availability target: 99.9% ==
+  annual downtime budget : 8.76 hours (525.6 minutes)
+  monthly downtime budget: 43.2 minutes (30-day month)
+
+== AI query volume: 100,000 queries/day ==
+  average rate            : 1.16 queries/sec
+  daily input tokens      : 300.00M
+  daily output tokens     : 50.00M
+  monthly input tokens    : 9.00B
+  monthly output tokens   : 1.50B
+  monthly token cost      : $49,500.00
+  (using the rates passed with --input-rate and --output-rate)
+
+== What the numbers say ==
+  99.9% allows about 43 minutes of downtime per month;
+  an error budget is a design input, not a slogan.
+  1.16 queries/sec on average is small;
+  the architecture is driven by peaks, ingestion and data volume.
+```
+
+Pass your provider's actual rates with `--input-rate` and `--output-rate`
+(USD per million tokens). The script also accepts `--availability`,
+`--queries-per-day`, `--input-tokens` and `--output-tokens`.
+
 ---
 
 ## 11. Architecture Decision Records (ADR)

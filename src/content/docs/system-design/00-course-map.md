@@ -34,12 +34,12 @@ defend the whole thing.
 
 ## 1. How the sprint is built
 
-**The labs live in the learning repository**, next to the LangChain ones, in
-`course/22_architecture/`. They need nothing but the standard library, so they
-run offline:
+**Every day's lab code lives in its main article.** Copy a script out of the
+lesson, save it with the filename shown, and run it. The Day 1 and Day 2 labs
+need nothing but the standard library, so they run offline:
 
 ```bash
-uv run python course/22_architecture/00_requirements.py
+uv run python 00_requirements.py
 ```
 
 **The rule that makes the sprint work:** write the answer down. A decision you
@@ -77,7 +77,7 @@ when their article is written, using that article as the source of truth.
 **Day 1 - Solution Architecture Fundamentals.**
 
 - The [lesson](/system-design/01-solution-architecture-fundamentals/) - requirements, architectural styles, layered/hexagonal/clean, SOLID, ADRs, and the interview round.
-- The [labs](/system-design/02-day-1-labs/) - four runnable scripts: a requirements lint, the sizing arithmetic, a weighted decision matrix, and a hexagonal boundary check.
+- The labs are in [the lesson, section 12](/system-design/01-solution-architecture-fundamentals/#12-labs) - four runnable scripts: a requirements lint, the sizing arithmetic, a weighted decision matrix, and a hexagonal boundary check.
 
 Day 1 ends with an interview question that has no clean yes or no answer:
 
@@ -89,7 +89,7 @@ Day 1 ends with an interview question that has no clean yes or no answer:
 **Day 2 - System Design Fundamentals.**
 
 - The [lesson](/system-design/03-system-design-fundamentals/) - scaling, load balancing, caching, API gateways, rate limiting, sync versus async, database bottlenecks, and capacity estimation.
-- The [labs](/system-design/04-day-2-labs/) - a load balancing simulation, the three cache failure modes, a rate limiter comparison, and the capacity arithmetic.
+- The labs are in [the lesson, section 16](/system-design/03-system-design-fundamentals/#16-labs) - a load balancing simulation, the three cache failure modes, a rate limiter comparison, and the capacity arithmetic.
 
 Day 2 ends with this:
 
@@ -183,7 +183,7 @@ a retrieval system you have to tune, secure and measure.
 
 ## 4. The rules
 
-- **Run the labs.** An article with unmeasured numbers is a blog post.
+- **Run the labs.** Every lesson carries its runnable scripts. An article with unmeasured numbers is a blog post.
 - **Write the answer.** The assignment and the interview answer both go in your own words.
 - **Say the trade-off out loud.** Every decision has one. If you cannot name the cost, you have not made a decision - you have made a preference.
 - **Nothing here is a law.** Monoliths, microservices, hexagonal, clean - they are tools. The interview is not testing whether you picked the fashionable one. It is testing whether you can say *why*, and *what it costs*.
