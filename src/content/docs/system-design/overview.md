@@ -23,6 +23,7 @@ Notes on solution architecture and distributed systems live in this section.
 | 10 | [Kafka Delivery Guarantees: acks=all, ISR and Consumer Groups](/system-design/09-kafka-acks-and-delivery-guarantees/) |
 | 11 | [Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) |
 | 12 | [Day 5: End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) |
+| 13 | [Day 6: Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) |
 
 Day 1 turns a business requirement into an architecture decision:
 functional and non-functional requirements, monolith versus microservices,
@@ -77,3 +78,9 @@ brings Days 1-4 together: measurable NFRs, C4 diagrams, logical and
 deployment architecture, technology trade-offs, security and multi-tenant
 isolation, resilience, observability, cost estimation, ADRs and the Solution
 Architecture Document.
+
+[Day 6: Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/)
+moves beyond traditional LLM applications: agent versus workflow, the ReAct
+loop, tool calling, autonomy and human-in-the-loop, memory and state,
+single-agent versus multi-agent architecture, LangGraph orchestration, MCP,
+production reliability, security, observability, cost, and agent evaluation.
