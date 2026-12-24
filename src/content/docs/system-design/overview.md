@@ -24,6 +24,7 @@ Notes on solution architecture and distributed systems live in this section.
 | 11 | [Day 4: Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) |
 | 12 | [Day 5: End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) |
 | 13 | [Day 6: Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) |
+| 14 | [Day 7: Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/) |
 
 Day 1 turns a business requirement into an architecture decision:
 functional and non-functional requirements, monolith versus microservices,
@@ -42,9 +43,9 @@ delivery guarantees, idempotent consumers, retries and dead-letter queues,
 backpressure and load shedding, circuit breakers, bulkheads, eventual
 consistency, Saga and the transactional outbox pattern.
 
-The course continues into domain and data modelling, caching, consistency,
-API design, security, reliability, observability, deployment, scaling, cost,
-disaster recovery and testing.
+The course continues into advanced agentic AI with LangGraph, security,
+reliability, observability, deployment, scaling, cost, disaster recovery and
+testing.
 
 [The OSI Model](/system-design/05-the-osi-model/) is a companion note: the
 seven layers, what each one is responsible for, and why the "Layer 4" and
@@ -84,3 +85,9 @@ moves beyond traditional LLM applications: agent versus workflow, the ReAct
 loop, tool calling, autonomy and human-in-the-loop, memory and state,
 single-agent versus multi-agent architecture, LangGraph orchestration, MCP,
 production reliability, security, observability, cost, and agent evaluation.
+
+[Day 7: Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/)
+covers document ingestion, chunking, embeddings and similarity metrics,
+pgvector and vector indexing, dense, sparse and hybrid retrieval, reranking,
+query transformation, context construction, advanced RAG architectures,
+multi-tenant security, production architecture, evaluation and failure modes.
