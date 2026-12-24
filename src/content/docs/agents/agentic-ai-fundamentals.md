@@ -1181,3 +1181,7 @@ Explain your choice and the reasoning behind it. I'll evaluate your answer as a 
 - [LangChain: Observability](/langchain/18-observability/) - watching a chain run.
 - [LangGraph: The API](/langgraph/15-langgraph/) and [Persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/) - graphs, checkpoints and interrupts.
 - [MCP Code Mode](/agents/mcp-code-mode/) and [The MCP Servers I Actually Use](/agents/mcp-servers-i-use/) - MCP in practice.
+
+---
+
+**Continue:** [The 20-Day Architecture Sprint](/system-design/00-course-map/) - Day 7, [Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/).

@@ -26,8 +26,8 @@ defend the whole thing.
 ## Table of Contents
 
 1. [How the sprint is built](#1-how-the-sprint-is-built)
-2. [The twenty days](#2-the-twenty-days)
-3. [Day 1 to Day 6](#3-day-1-to-day-6)
+2. [The days so far](#2-the-days-so-far)
+3. [Day 1 to Day 7](#3-day-1-to-day-7)
 4. [The rules](#4-the-rules)
 
 ---
@@ -53,7 +53,10 @@ far more impressive in an interview than a list of technologies.
 
 ---
 
-## 2. The twenty days
+## 2. The days so far
+
+This index lists the days whose articles are published. Future days are added
+when their article is written, using that article as the source of truth.
 
 | Day | Topic | What it settles |
 | --- | --- | --- |
@@ -63,24 +66,13 @@ far more impressive in an interview than a list of technologies.
 | 4 | [Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) | PostgreSQL internals, indexing, MVCC, pooling, replication, partitioning, and pgvector |
 | 5 | [End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) | Requirements-to-architecture, C4 diagrams, security, reliability, cost, trade-offs, and the solution design document |
 | 6 | [Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) | LLM workflows versus agents, ReAct, tool calling, memory and state, single versus multi-agent, LangGraph, MCP, production concerns |
-| 7 | API design | REST, versioning, idempotency, pagination, error contracts |
-| 8 | Authentication and authorisation | OIDC, RBAC versus ABAC, document-level security |
-| 9 | Multi-tenancy and data isolation | Row, schema or database per tenant |
-| 10 | Reliability patterns | Timeouts, retries, circuit breakers, bulkheads, backpressure |
-| 11 | Observability | Logs, metrics, traces, and the SLIs you alert on |
-| 12 | Infrastructure as code | Terraform, environments, secrets, change control |
-| 13 | Containers and Kubernetes | Pods, services, jobs, autoscaling |
-| 14 | Scaling and capacity | Vertical, horizontal, queues, and what to scale first |
-| 15 | Cost architecture | Unit economics, cost per query, budgets and guardrails |
-| 16 | Security architecture | Threat modelling, zero trust, encryption, secrets |
-| 17 | Disaster recovery | RPO, RTO, backups, multi-zone failover |
-| 18 | Testing architecture | Unit, contract, integration, load and failure testing |
-| 19 | Architecture review and refactoring | Strangler patterns, tech debt, revisiting ADRs |
-| 20 | Capstone | Design, defend and review an entire platform |
+| 7 | [Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/) | Ingestion, chunking, embeddings, pgvector, retrieval strategies, reranking, evaluation and multi-tenant security |
+
+**Next up:** Day 8 - Advanced Agentic AI with LangGraph: planning, routing, tool execution, state persistence, human approval and multi-agent orchestration.
 
 ---
 
-## 3. Day 1 to Day 6
+## 3. Day 1 to Day 7
 
 **Day 1 - Solution Architecture Fundamentals.**
 
@@ -157,7 +149,19 @@ Day 6 ends with an architecture choice for a customer support agent that reads t
 > Would you design this as a single agent, a multi-agent system, or a
 > deterministic workflow with an agent embedded inside it?
 
-All six days share the same shape, and it is worth noticing what that shape
+**Day 7 - Advanced RAG: Production-Grade Retrieval Augmented Generation.**
+
+- The [lesson](/rag/advanced-rag/) - ingestion, chunking strategies, embeddings and similarity metrics, pgvector and vector indexes, dense, sparse and hybrid retrieval, RRF, reranking, query transformation, advanced RAG architectures, multi-tenant security, production architecture, evaluation and failure modes.
+- The assignment - build an advanced RAG system with ingestion, pgvector retrieval, hybrid search, reranking, multi-tenant filtering and evaluation.
+
+Day 7 ends with a production failure scenario for a 10-million-document pgvector platform: irrelevant answers, missed product error codes, outdated citations, retrieval latency up from 200 ms to 2 seconds, 40% higher token consumption, and one reported cross-tenant access:
+
+> You are the AI Solution Architect responsible for fixing the platform.
+> Explain your investigation and remediation strategy across retrieval quality,
+> dense versus sparse search, reranking, versioning, database performance,
+> authorisation, context optimisation, and evaluation.
+
+All seven days share the same shape, and it is worth noticing what that shape
 teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
 where you decide the shape. Day 2 is where you find out whether it was
 right. Day 3 is where the system stops being one process and failure becomes
@@ -165,7 +169,8 @@ the normal case. Day 4 is where you look inside the shared dependency almost
 every system has - the database. Day 5 is where all of it becomes one
 defensible solution design. Day 6 is where the model stops answering once and
 starts choosing actions - and where the architecture has to decide how much
-autonomy to allow.
+autonomy to allow. Day 7 is where the knowledge those agents depend on becomes
+a retrieval system you have to tune, secure and measure.
 
 **Companion notes.**
 
