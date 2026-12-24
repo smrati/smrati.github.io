@@ -1077,4 +1077,4 @@ Start by answering the interview challenge in [Section 15](#15-one-interview-cha
 
 ---
 
-**Continue:** [The 20-Day Architecture Sprint](/system-design/00-course-map/) - Day 6, Consistency, transactions and sagas.
+**Continue:** [The 20-Day Architecture Sprint](/system-design/00-course-map/) - Day 6, [Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/).

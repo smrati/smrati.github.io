@@ -27,7 +27,7 @@ defend the whole thing.
 
 1. [How the sprint is built](#1-how-the-sprint-is-built)
 2. [The twenty days](#2-the-twenty-days)
-3. [Day 1 to Day 5](#3-day-1-to-day-5)
+3. [Day 1 to Day 6](#3-day-1-to-day-6)
 4. [The rules](#4-the-rules)
 
 ---
@@ -62,7 +62,7 @@ far more impressive in an interview than a list of technologies.
 | 3 | [Distributed Systems & Event-Driven Architecture](/system-design/08-distributed-systems-event-driven-architecture/) | Events, brokers, delivery semantics, the outbox pattern |
 | 4 | [Database Architecture & Advanced PostgreSQL](/system-design/10-database-architecture-and-postgresql/) | PostgreSQL internals, indexing, MVCC, pooling, replication, partitioning, and pgvector |
 | 5 | [End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) | Requirements-to-architecture, C4 diagrams, security, reliability, cost, trade-offs, and the solution design document |
-| 6 | Consistency, transactions and sagas | When ACID stops being available |
+| 6 | [Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) | LLM workflows versus agents, ReAct, tool calling, memory and state, single versus multi-agent, LangGraph, MCP, production concerns |
 | 7 | API design | REST, versioning, idempotency, pagination, error contracts |
 | 8 | Authentication and authorisation | OIDC, RBAC versus ABAC, document-level security |
 | 9 | Multi-tenancy and data isolation | Row, schema or database per tenant |
@@ -80,7 +80,7 @@ far more impressive in an interview than a list of technologies.
 
 ---
 
-## 3. Day 1 to Day 5
+## 3. Day 1 to Day 6
 
 **Day 1 - Solution Architecture Fundamentals.**
 
@@ -147,13 +147,25 @@ Day 5 ends with a plateau scenario:
 > customers report slow document ingestion, and infrastructure costs have
 > doubled. You are the solution architect. What would you do?
 
-All five days share the same shape, and it is worth noticing what that shape
+**Day 6 - Agentic AI Fundamentals and Architecture.**
+
+- The [lesson](/agents/agentic-ai-fundamentals/) - LLM workflows versus agents, the ReAct loop, tool calling, memory and state, single versus multi-agent architecture, LangGraph, MCP, production concerns and agent evaluation.
+- The assignments - build a tool-calling agent, build a LangGraph agent, add human approval, and design the architecture for an AI-powered IT support agent.
+
+Day 6 ends with an architecture choice for a customer support agent that reads tickets, searches history and documentation, identifies root causes, recommends resolutions, and updates tickets automatically:
+
+> Would you design this as a single agent, a multi-agent system, or a
+> deterministic workflow with an agent embedded inside it?
+
+All six days share the same shape, and it is worth noticing what that shape
 teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
 where you decide the shape. Day 2 is where you find out whether it was
 right. Day 3 is where the system stops being one process and failure becomes
 the normal case. Day 4 is where you look inside the shared dependency almost
 every system has - the database. Day 5 is where all of it becomes one
-defensible solution design.
+defensible solution design. Day 6 is where the model stops answering once and
+starts choosing actions - and where the architecture has to decide how much
+autonomy to allow.
 
 **Companion notes.**
 
