@@ -27,7 +27,7 @@ defend the whole thing.
 
 1. [How the sprint is built](#1-how-the-sprint-is-built)
 2. [The days so far](#2-the-days-so-far)
-3. [Day 1 to Day 7](#3-day-1-to-day-7)
+3. [Day 1 to Day 8](#3-day-1-to-day-8)
 4. [The rules](#4-the-rules)
 
 ---
@@ -67,12 +67,13 @@ when their article is written, using that article as the source of truth.
 | 5 | [End-to-End Solution Architecture](/system-design/11-end-to-end-solution-architecture/) | Requirements-to-architecture, C4 diagrams, security, reliability, cost, trade-offs, and the solution design document |
 | 6 | [Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) | LLM workflows versus agents, ReAct, tool calling, memory and state, single versus multi-agent, LangGraph, MCP, production concerns |
 | 7 | [Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/) | Ingestion, chunking, embeddings, pgvector, retrieval strategies, reranking, evaluation and multi-tenant security |
+| 8 | [Advanced Agentic AI with LangGraph](/agents/advanced-agentic-ai-langgraph/) | Planning, routing, tool execution, state management, persistence, human approval, error recovery and multi-agent orchestration |
 
-**Next up:** Day 8 - Advanced Agentic AI with LangGraph: planning, routing, tool execution, state persistence, human approval and multi-agent orchestration.
+**Next up:** Day 9 - Advanced RAG and Agentic RAG Integration: query routing, corrective retrieval, Graph RAG, multi-hop reasoning, retrieval agents and production knowledge architectures.
 
 ---
 
-## 3. Day 1 to Day 7
+## 3. Day 1 to Day 8
 
 **Day 1 - Solution Architecture Fundamentals.**
 
@@ -161,7 +162,18 @@ Day 7 ends with a production failure scenario for a 10-million-document pgvector
 > dense versus sparse search, reranking, versioning, database performance,
 > authorisation, context optimisation, and evaluation.
 
-All seven days share the same shape, and it is worth noticing what that shape
+**Day 8 - Advanced Agentic AI with LangGraph.**
+
+- The [lesson](/agents/advanced-agentic-ai-langgraph/) - LangChain versus LangGraph, state and reducers, nodes and conditional edges, tool calling, planning and task decomposition, parallel execution, checkpointing and idempotency, human-in-the-loop interrupts, retries and fallbacks, multi-agent orchestration, production architecture, observability, evaluation and agent security.
+- The assignment - build a production-style incident investigation agent that reads an incident, searches historical incidents, retrieves documentation with RAG, analyses logs, determines the likely root cause, requests human approval, updates the ticket and writes the investigation report.
+
+Day 8 ends with an architecture choice for an agent that retrieves from PostgreSQL, searches a knowledge base, analyses application logs, generates a root-cause report and updates a support ticket after human approval:
+
+> Would you implement this as one graph with multiple nodes, a supervisor graph
+> with multiple specialised subgraphs, or a single agent with multiple tools?
+> Which architecture would you choose, and why?
+
+All eight days share the same shape, and it is worth noticing what that shape
 teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
 where you decide the shape. Day 2 is where you find out whether it was
 right. Day 3 is where the system stops being one process and failure becomes
@@ -170,7 +182,8 @@ every system has - the database. Day 5 is where all of it becomes one
 defensible solution design. Day 6 is where the model stops answering once and
 starts choosing actions - and where the architecture has to decide how much
 autonomy to allow. Day 7 is where the knowledge those agents depend on becomes
-a retrieval system you have to tune, secure and measure.
+a retrieval system you have to tune, secure and measure. Day 8 is where that
+agent becomes a system you can pause, resume, retry, secure and observe.
 
 **Companion notes.**
 
