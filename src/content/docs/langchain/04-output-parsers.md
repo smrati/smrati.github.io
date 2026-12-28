@@ -1,7 +1,7 @@
 ---
 title: "LangChain: Output parsers"
-description: Turning a model's reply into a Python object - string parsers, Pydantic validation, and what a parse failure looks like
-date: 2026-12-02
+description: "The output parsers you actually use day to day - string, Pydantic, and JSON - with runnable scripts and expected output"
+date: 2026-12-28
 sidebar:
   order: 6
 ---
@@ -10,402 +10,391 @@ sidebar:
 
 > **Audience:** Anyone who has chained a model and a parser and been surprised by the type that came out.
 
-Part of the [LangChain course](/langchain/00-course-map/). Three scripts in `course/04_parsers/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Every snippet below is a complete script** — copy one into a new file, run it, and compare the output with the expected output shown underneath it.
 
-Parsers are the last step of a chain, and they are where a chain quietly turns into a `KeyError`.
+Output parsers are the last step of a chain: they take the model's raw reply (usually an `AIMessage`) and turn it into a plain Python value — a string, a Pydantic model, or a dict. This tutorial covers the three parsers you will use in day-to-day work, in order of how often you'll reach for them, plus a short reference list of the ones you'll rarely write by hand.
 
 ---
 
 ## Table of Contents
 
-1. [The string parser](#1-the-string-parser)
-2. [Getting a validated object](#2-getting-a-validated-object)
-3. [When the parse fails](#3-when-the-parse-fails)
+1. [Setup](#1-setup)
+2. [Before you reach for a parser](#2-before-you-reach-for-a-parser)
+3. [`StrOutputParser` — the everyday one](#3-stroutputparser--the-everyday-one)
+4. [`PydanticOutputParser` — a validated object](#4-pydanticoutputparser--a-validated-object)
+5. [`JsonOutputParser` — a plain dict](#5-jsonoutputparser--a-plain-dict)
+6. [When parsing fails](#6-when-parsing-fails)
+7. [Other parsers you'll see (rarely used directly)](#7-other-parsers-youll-see-rarely-used-directly)
+8. [What to take away](#8-what-to-take-away)
 
 ---
 
-## 1. The string parser
+## 1. Setup
 
-`StrOutputParser` takes the model's reply and gives you the text.
+### Prerequisites
 
-The script - `course/04_parsers/00_str_parser.py`:
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key
+
+### Install dependencies
 
 ```bash
-uv run python course/04_parsers/00_str_parser.py
+uv init output-parser-demo
+cd output-parser-demo
+uv add python-dotenv langchain-openai langchain pydantic
 ```
 
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every script below is self-contained: it loads `.env` with `load_dotenv()` and builds the model the same way:
+
 ```python
-"""Output parsers: turning a model reply into a Python object.
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
 
-    uv run python course/04_parsers/00_str_parser.py
-"""
+This works with any OpenAI-compatible provider — change only the three `.env` values.
 
-from __future__ import annotations
+:::note
+Model wording can vary between runs. In the expected outputs below, the printed text is what we actually observed; compare the types, keys, and asserted values as the stable parts.
+:::
 
-from langchain_core.messages import AIMessage
+---
+
+## 2. Before you reach for a parser
+
+If your goal is **a typed object straight from the model**, the modern approach is `model.with_structured_output(Schema)` — not an output parser. It avoids the parse step entirely by using tool calling or the provider's structured-output mode. See the [Structured output lesson](/langchain/05-structured-output/) for that.
+
+Output parsers still matter for three everyday cases:
+
+1. **Plain text chains** — you just want the string content (`StrOutputParser`).
+2. **Chains where the schema lives in the prompt** — the model produces text and you parse/validate it (`PydanticOutputParser`, `JsonOutputParser`).
+3. **Streaming** — `JsonOutputParser` can stream progressively parsed JSON objects.
+
+---
+
+## 3. `StrOutputParser` — the everyday one
+
+The model returns an `AIMessage`; almost every chain wants the text content. `StrOutputParser` extracts it. If you only learn one parser, learn this one.
+
+`01_str_parser.py`:
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
 
+load_dotenv()
 
-def main() -> None:
-    parser = StrOutputParser()
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
-    # --- 1. parsing a message ------------------------------------------------
-    print("== 1. parsing a message ==")
-    result = parser.invoke(AIMessage(content="Quartz"))
-    print("  type            ->", type(result).__name__)
-    print("  isinstance str  ->", isinstance(result, str))
-    print("  type is str     ->", type(result) is str)
-    print("  value           ->", result)
-    print("  A message gives a TextAccessor - a str subclass.")
+prompt = ChatPromptTemplate.from_messages(
+    [
+        ("system", "Reply with exactly one word."),
+        ("human", "What is the capital of France?"),
+    ]
+)
+parser = StrOutputParser()
+chain = prompt | model | parser
 
-    # --- 2. parsing a plain string -------------------------------------------
-    print("\n== 2. parsing a plain string ==")
-    plain = parser.invoke("Quartz")
-    print("  type            ->", type(plain).__name__)
-    print("  type is str     ->", type(plain) is str)
-    print("  Same parser, different input type, different output type.")
-
-    # --- 3. why the distinction matters ---------------------------------------
-    print("\n== 3. why the distinction matters ==")
-    print("  isinstance(x, str) is True for both, so this passes:")
-    print("   ", isinstance(result, str))
-    print("  But this does not:")
-    print("   ", type(result) is str)
-    print("  Code that checks type(x) is str will treat the two differently.")
-
-    # --- 4. what the parser does not do ---------------------------------------
-    print("\n== 4. what the parser does not do ==")
-    print("  StrOutputParser takes the text as it is. It does not strip")
-    print("  markdown, does not remove a preamble, does not fix JSON.")
-    print("  ", repr(parser.invoke(AIMessage(content="**Quartz**"))))
-
-
-if __name__ == "__main__":
-    main()
+out = chain.invoke({})
+print("output:", out)
+print("is str:", isinstance(out, str))
+assert out.strip().rstrip(".").lower() == "paris"
 ```
 
-```
-== 1. parsing a message ==
-  type            -> TextAccessor
-  isinstance str  -> True
-  type is str     -> False
-  value           -> Quartz
-  A message gives a TextAccessor - a str subclass.
+Run it:
 
-== 2. parsing a plain string ==
-  type            -> str
-  type is str     -> True
-  Same parser, different input type, different output type.
-
-== 3. why the distinction matters ==
-  isinstance(x, str) is True for both, so this passes:
-    True
-  But this does not:
-    False
-  Code that checks type(x) is str will treat the two differently.
-
-== 4. what the parser does not do ==
-  StrOutputParser takes the text as it is. It does not strip
-  markdown, does not remove a preamble, does not fix JSON.
-   '**Quartz**'
+```bash
+uv run 01_str_parser.py
 ```
 
-Hold on. `type(result) is str` is **False**, but `isinstance(result, str)` is **True**. `StrOutputParser` returns a `TextAccessor` - a subclass of `str`.
+Expected output:
 
-And the same parser, given a plain string, returns a plain string. So the output type depends on the input type:
+```text
+output: Paris
+is str: True
+```
 
-| Input | Output type | `type(x) is str` |
-| --- | --- | --- |
-| `AIMessage` | `TextAccessor` | `False` |
-| `str` | `str` | `True` |
+What to notice:
 
-Code that checks `isinstance(x, str)` passes for both. Code that checks `type(x) is str` treats them differently. This is the sort of thing that only shows up in production, when a chain that worked in a notebook starts returning a different type on the error path.
-
-### What the parser does not do
-
-`StrOutputParser` takes the text as it is. It does not strip markdown, does not remove a preamble, does not fix JSON. If you need that, write it - and it is a Runnable, so it composes.
+- Without the parser, `chain.invoke({})` would return an `AIMessage` and you'd need `.content`.
+- The parser returns a `str` (technically a `str` subclass called `TextAccessor` in current LangChain, so `isinstance(out, str)` is `True`).
+- `StrOutputParser` does **not** clean or reshape the text — no markdown stripping, no JSON fixing. It returns the content as-is.
 
 ---
 
-## 2. Getting a validated object
+## 4. `PydanticOutputParser` — a validated object
 
-`PydanticOutputParser` parses the reply into a Pydantic model, so the fields are already typed.
+When the model must return a structured object and you're using a prompt-based chain, `PydanticOutputParser` parses the reply into a Pydantic model and validates it. You must tell the model the expected format — that's what `parser.get_format_instructions()` is for.
 
-The script - `course/04_parsers/01_pydantic_parser.py`:
-
-```bash
-uv run python course/04_parsers/01_pydantic_parser.py
-```
+`02_pydantic_parser.py`:
 
 ```python
-"""PydanticOutputParser: getting a validated object back.
+import os
 
-    uv run python course/04_parsers/01_pydantic_parser.py
-"""
-
-from __future__ import annotations
-
-from typing import Literal
-
+from dotenv import load_dotenv
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
-from _common import chat_model
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
-class IncidentAnalysis(BaseModel):
-    """What an incident analysis looks like."""
+class Answer(BaseModel):
+    """Answer to an arithmetic question."""
 
-    category: Literal["network", "database", "application", "security", "infrastructure"]
-    priority: Literal["P1", "P2", "P3", "P4"]
-    affected_service: str
-    summary: str = Field(description="One sentence describing the incident.")
-    troubleshooting_steps: list[str]
+    result: int = Field(description="The final numeric answer")
+    explanation: str = Field(description="One-sentence reasoning")
 
 
-def main() -> None:
-    model = chat_model()
+parser = PydanticOutputParser(pydantic_object=Answer)
 
-    # --- 1. the schema -------------------------------------------------------
-    print("== 1. the schema ==")
-    print("  fields ->", list(IncidentAnalysis.model_fields))
+prompt = ChatPromptTemplate.from_messages(
+    [
+        ("system", "Answer the question.\n{format_instructions}"),
+        ("human", "{question}"),
+    ]
+).partial(format_instructions=parser.get_format_instructions())
 
-    # --- 2. the parser -------------------------------------------------------
-    print("\n== 2. the parser ==")
-    parser = PydanticOutputParser(pydantic_object=IncidentAnalysis)
-    print("  type ->", type(parser).__name__)
-    print("  the instructions it adds to the prompt:")
-    for line in parser.get_format_instructions().splitlines()[:4]:
-        print("   ", line)
+chain = prompt | model | parser
 
-    # --- 3. put the instructions in the prompt -------------------------------
-    print("\n== 3. put the instructions in the prompt ==")
-    prompt = ChatPromptTemplate.from_messages(
-        [
-            ("system", "Extract incident details.\n{format_instructions}"),
-            ("human", "{incident}"),
-        ]
-    ).partial(format_instructions=parser.get_format_instructions())
-
-    rendered = prompt.invoke({"incident": "Something broke."})
-    print("  the system message now carries the schema:")
-    print("   ", rendered.to_messages()[0].content.splitlines()[0])
-    print("   ", rendered.to_messages()[0].content.splitlines()[1])
-    print("  the human message is untouched:")
-    print("   ", rendered.to_messages()[1].content)
-
-    chain = prompt | model | parser
-
-    incident = (
-        "Production database is unavailable.\n"
-        "All application users are unable to access the system.\n"
-        "The database server is not responding."
-    )
-    result = chain.invoke({"incident": incident})
-
-    # --- 4. the result -------------------------------------------------------
-    print("\n== 4. the result ==")
-    print("  type ->", type(result).__name__)
-    print("  category          ->", result.category)
-    print("  priority          ->", result.priority)
-    print("  affected_service  ->", result.affected_service)
-    print("  summary           ->", result.summary)
-    print("  steps             ->", result.troubleshooting_steps)
-    print("  It is a real object, so the fields are already typed.")
-
-    # --- 5. the model can still get it wrong ---------------------------------
-    print("\n== 5. the model can still get it wrong ==")
-    print("  The parser validates what arrives. If the model returns a")
-    print("  category that is not in the Literal, parsing fails:")
-    try:
-        IncidentAnalysis(category="banana", priority="P1", affected_service="x", summary="y")
-    except Exception as error:
-        print("  ", type(error).__name__)
-        print("  ", str(error).splitlines()[0][:150])
-
-
-if __name__ == "__main__":
-    main()
+out = chain.invoke({"question": "What is 2 + 2?"})
+print("type:", type(out).__name__)
+print(out)
+print("result:", out.result)
+assert out.result == 4
 ```
 
-```
-== 1. the schema ==
-  fields -> ['category', 'priority', 'affected_service', 'summary', 'troubleshooting_steps']
-
-== 2. the parser ==
-  type -> PydanticOutputParser
-  the instructions it adds to the prompt:
-    The output should be formatted as a JSON instance that conforms to the JSON schema below.
-    
-    As an example, for the schema {"properties": {"foo": {"title": "Foo", "description": "a list of strings", "type": "array", "items": {"type": "string"}}}, "required": ["foo"]}
-    the object {"foo": ["bar", "baz"]} is a well-formatted instance of the schema. The object {"properties": {"foo": ["bar", "baz"]}} is not well-formatted.
-
-== 3. put the instructions in the prompt ==
-  the system message now carries the schema:
-    Extract incident details.
-    The output should be formatted as a JSON instance that conforms to the JSON schema below.
-  the human message is untouched:
-    Something broke.
-
-== 4. the result ==
-  type -> IncidentAnalysis
-  category          -> database
-  priority          -> P1
-  affected_service  -> Production database
-  summary           -> The production database server is unresponsive, preventing all application users from accessing the system.
-  steps             -> ['Check the database server health, running processes, and operating system status.', 'Verify that the database service is listening on the expected host and port.', 'Review database and system logs for crashes, resource exhaustion, lock contention, or storage errors.', 'Check CPU, memory, disk capacity, and network connectivity between the application and database servers.', 'Verify database storage and backup integrity before attempting recovery actions.', 'Restart or fail over the database service if it is unresponsive and the configured recovery procedure permits it.', 'Confirm that the application can reconnect and that users can access the system.']
-  It is a real object, so the fields are already typed.
-
-== 5. the model can still get it wrong ==
-  The parser validates what arrives. If the model returns a
-  category that is not in the Literal, parsing fails:
-   ValidationError
-   2 validation errors for IncidentAnalysis
-```
-
-The parser carries instructions for the model, and those instructions have to go into the prompt - or the model has no idea what shape you want.
-
-### The model can still get it wrong
-
-The parser validates what arrives. A `Literal` that the model missed is a validation error, not a silent wrong answer. That is the whole point of doing this.
-
----
-
-## 3. When the parse fails
-
-A parser that insists on a shape has to fail loudly when the reply does not match.
-
-The script - `course/04_parsers/02_parse_failure.py`:
+Run it:
 
 ```bash
-uv run python course/04_parsers/02_parse_failure.py
+uv run 02_pydantic_parser.py
 ```
 
-```python
-"""What a parse failure looks like, and how to retry it.
+Expected output:
 
-    uv run python course/04_parsers/02_parse_failure.py
-"""
-
-from __future__ import annotations
-
-from langchain_core.exceptions import OutputParserException
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnableLambda
-from langchain_core.prompts import ChatPromptTemplate
-
-from _common import chat_model
-
-
-def main() -> None:
-    model = chat_model()
-
-    # --- 1. a parser that insists on a shape --------------------------------
-    print("== 1. a parser that insists on a shape ==")
-
-    def needs_json(text: str) -> dict:
-        """A parser that only accepts JSON, and says why when it does not."""
-        import json
-
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError as error:
-            raise OutputParserException(
-                f"Could not parse the reply as JSON: {error}. "
-                f"The reply was: {text!r}"
-            ) from error
-
-    parser = RunnableLambda(needs_json)
-    prompt = ChatPromptTemplate.from_template(
-        "Reply with JSON only, no preamble.\n"
-        "The JSON must have exactly two keys: city and country.\n"
-        "Question: {question}"
-    )
-    # StrOutputParser turns the model's message into text before the JSON
-    # parser sees it. Without it, the JSON parser is handed an AIMessage.
-    chain = prompt | model | StrOutputParser() | parser
-
-    # --- 2. a good reply ----------------------------------------------------
-    print("\n== 2. a good reply ==")
-    print("  ", chain.invoke({"question": "What is the capital of France?"}))
-
-    # --- 3. a reply the parser cannot read ----------------------------------
-    print("\n== 3. a reply the parser cannot read ==")
-    chatty = prompt | model | StrOutputParser() | RunnableLambda(
-        lambda text: "Sure! Here is the JSON you asked for: " + text
-    ) | parser
-    try:
-        chatty.invoke({"question": "What is the capital of France?"})
-    except OutputParserException as error:
-        print("   OutputParserException")
-        print("  ", str(error)[:220])
-        print("   The exception carries the reason, so a retry can use it.")
-
-    # --- 4. retrying the parse -----------------------------------------------
-    print("\n== 4. retrying the parse ==")
-    resilient = chain.with_retry(
-        stop_after_attempt=3,
-        retry_if_exception_type=(OutputParserException,),
-    )
-    print("   with_retry(stop_after_attempt=3) on the chain.")
-    print("   The retry re-runs the whole chain, so the model gets a")
-    print("   second chance to produce a reply the parser accepts.")
-    print("  ", resilient.invoke({"question": "What is the capital of France?"}))
-
-    # --- 5. the parser is the last step -------------------------------------
-    print("\n== 5. the parser is the last step ==")
-    print("   prompt | model | parser")
-    print("   The parser only sees the model's reply. If the model wrote")
-    print("   'Sure! Here is the JSON', the parser is the thing that fails.")
-
-
-if __name__ == "__main__":
-    main()
+```text
+type: Answer
+result=4 explanation='Adding 2 and 2 gives 4.'
+result: 4
 ```
 
-```
-== 1. a parser that insists on a shape ==
+What to notice:
 
-== 2. a good reply ==
-   {'city': 'Paris', 'country': 'France'}
-
-== 3. a reply the parser cannot read ==
-   OutputParserException
-   Could not parse the reply as JSON: Expecting value: line 1 column 1 (char 0). The reply was: 'Sure! Here is the JSON you asked for: {"city":"Paris","country":"France"}'
-For troubleshooting, visit: https://docs.langchain.
-   The exception carries the reason, so a retry can use it.
-
-== 4. retrying the parse ==
-   with_retry(stop_after_attempt=3) on the chain.
-   The retry re-runs the whole chain, so the model gets a
-   second chance to produce a reply the parser accepts.
-   {'city': 'Paris', 'country': 'France'}
-
-== 5. the parser is the last step ==
-   prompt | model | parser
-   The parser only sees the model's reply. If the model wrote
-   'Sure! Here is the JSON', the parser is the thing that fails.
-```
-
-The chain needs a `StrOutputParser` in front of it. Without one, the JSON parser is handed an `AIMessage`. That is a mistake worth making once, because it is the kind of error that only shows up in the field.
-
-The exception carries the reason *and* the offending text. That matters, because the retry can use it.
-
-### A parse failure is a normal, recoverable event
-
-Treat it like a flaky HTTP call - `with_retry(stop_after_attempt=3, retry_if_exception_type=(OutputParserException,))`. The retry re-runs the whole chain, so the model gets a second chance to produce a reply the parser accepts.
-
-### The parser is the last step, and that is the design
-
-The parser only sees the model's reply. If the model wrote "Sure! Here is the JSON", the parser is the thing that fails - and the fix is either a better prompt or a retry, not a cleverer parser.
+- The result is an `Answer` instance — attribute access (`out.result`), not a dict lookup.
+- The `.partial(format_instructions=...)` call injects the parser's required output format into the prompt. Without it the model doesn't know the schema.
+- `explanation` wording varies per run; `result` is validated as an `int` by Pydantic.
+- If the model returns text that doesn't match the schema, the parser raises `OutputParserException` (see [section 6](#6-when-parsing-fails)).
 
 ---
 
-## What to take away
+## 5. `JsonOutputParser` — a plain dict
 
-- **`StrOutputParser` returns a `TextAccessor` for a message** and a plain `str` for a string. Check `type(x) is str` only if you mean it.
-- **`PydanticOutputParser` needs its instructions in the prompt.** Use `.partial(format_instructions=...)`.
-- **A `Literal` mismatch is a `ValidationError`,** which is the point of doing this at all.
-- **A parse failure is recoverable.** Catch `OutputParserException` and use `with_retry`.
-- **The parser sees only the model's reply.** If the reply is wrong, fix the prompt or the retry - not the parser.
+Sometimes you want a dictionary rather than a typed model — quick extraction, dynamic keys, or streaming. `JsonOutputParser` parses a JSON reply into a Python `dict`. It tolerates JSON wrapped in markdown code fences, and supports streaming partial JSON when used with `.stream()`.
+
+`03_json_parser.py`:
+
+```python
+import os
+
+from dotenv import load_dotenv
+from langchain_core.output_parsers import JsonOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+parser = JsonOutputParser()
+
+prompt = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "Reply with only a JSON object with keys: "
+            "name (string), capital (string), currency (string).",
+        ),
+        ("human", "Give the details for France."),
+    ]
+)
+
+chain = prompt | model | parser
+
+out = chain.invoke({})
+print("type:", type(out).__name__)
+print(out)
+print("capital:", out["capital"])
+assert out["capital"] == "Paris"
+```
+
+Run it:
+
+```bash
+uv run 03_json_parser.py
+```
+
+Expected output:
+
+```text
+type: dict
+{'name': 'France', 'capital': 'Paris', 'currency': 'Euro'}
+capital: Paris
+```
+
+What to notice:
+
+- The result is a plain `dict` — no schema validation. If the model returns `{"capital": "Paris"}` with missing keys or wrong types, `JsonOutputParser` won't complain; your code has to.
+- The JSON keys come from the prompt. Keep the instruction explicit about keys and "only a JSON object".
+- Unlike `PydanticOutputParser`, `JsonOutputParser` does not need `format_instructions` unless you pass a Pydantic object to it.
+
+---
+
+## 6. When parsing fails
+
+Parsing is a runtime event that can fail — the model returns prose instead of JSON, a wrong type, or a missing field. Parsers raise `OutputParserException`. Handle it:
+
+`04_parser_errors.py`:
+
+```python
+import os
+
+from dotenv import load_dotenv
+from langchain_core.exceptions import OutputParserException
+from langchain_core.output_parsers import PydanticOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
+from pydantic import BaseModel, Field
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+
+class Answer(BaseModel):
+    """Answer to an arithmetic question."""
+
+    result: int = Field(description="The final numeric answer")
+    explanation: str = Field(description="One-sentence reasoning")
+
+
+parser = PydanticOutputParser(pydantic_object=Answer)
+
+# 1. What a parse failure looks like (no model call needed).
+bad_output = '{"result": "four", "explanation": "Not a number"}'
+try:
+    parser.parse(bad_output)
+except OutputParserException as error:
+    print("type:", type(error).__name__)
+    print("message:", str(error).splitlines()[0])
+
+# 2. Retrying the whole chain on parse failures.
+prompt = ChatPromptTemplate.from_messages(
+    [
+        ("system", "Answer the question.\n{format_instructions}"),
+        ("human", "{question}"),
+    ]
+).partial(format_instructions=parser.get_format_instructions())
+
+chain = prompt | model | parser
+
+resilient_chain = chain.with_retry(
+    stop_after_attempt=3,
+    retry_if_exception_type=(OutputParserException,),
+)
+
+out = resilient_chain.invoke({"question": "What is 2 + 2?"})
+print("type:", type(out).__name__)
+print("result:", out.result)
+assert out.result == 4
+```
+
+Run it:
+
+```bash
+uv run 04_parser_errors.py
+```
+
+Expected output:
+
+```text
+type: OutputParserException
+message: Failed to parse Answer from completion {"result": "four", "explanation": "Not a number"}. Got: 1 validation error for Answer
+type: Answer
+result: 4
+```
+
+What to notice:
+
+- `parser.parse(...)` raises `OutputParserException` when the JSON is valid but doesn't validate against the Pydantic schema (`"four"` is not an `int`).
+- `chain.with_retry(...)` retries the full chain up to 3 times when the parser raises. A retry can recover from occasional malformed output, but it costs another model call.
+- Chains have **no built-in retry** — without `with_retry` (or a `try/except`), the exception propagates.
+- For a model-assisted fix, `OutputFixingParser` and `RetryOutputParser` exist in the `langchain-classic` package (not installed by default). Most of the time, `with_structured_output` or `with_retry` is simpler.
+
+---
+
+## 7. Other parsers you'll see (rarely used directly)
+
+You don't need these at your fingertips. Know they exist and what problem they solve:
+
+| Parser | What it does | Why it's not everyday |
+| --- | --- | --- |
+| `CommaSeparatedListOutputParser` | `"a, b, c"` → `["a", "b", "c"]` | Works, but a Pydantic `list[str]` field is cleaner and validates |
+| `NumberedListOutputParser`, `MarkdownListOutputParser` | Parse numbered or markdown bullet lists | Niche formatting; prompts are usually better off asking for JSON |
+| `XMLOutputParser` | Parses XML-tagged output into a dict | Rare unless a provider/format mandates XML |
+| `SimpleJsonOutputParser` | Legacy alias of `JsonOutputParser` | Use `JsonOutputParser` instead |
+| `JsonOutputToolsParser`, `JsonOutputKeyToolsParser`, `PydanticToolsParser` | Parse `AIMessage.tool_calls` (all tools, one named tool, or validate args with Pydantic) | Mostly used internally by agents and `with_structured_output`; you rarely write them by hand |
+| `DatetimeOutputParser`, `EnumOutputParser`, `StructuredOutputParser` | Legacy parsers for dates, enums, and JSON schema instructions | Moved to `langchain-classic` in v1; Pydantic models cover these better |
+| `OutputFixingParser`, `RetryOutputParser` | Ask a model to fix malformed output, with or without the original prompt | Also `langchain-classic`; only needed when a simple retry isn't enough |
+
+If you're writing a custom format, subclass `BaseOutputParser` and implement `parse` — but first check whether a Pydantic schema with `with_structured_output` does the job.
+
+---
+
+## 8. What to take away
+
+- **`StrOutputParser`** is the parser you'll use most — it turns `AIMessage` into plain `str`. Add it at the end of text chains.
+- **`PydanticOutputParser`** returns a validated Pydantic object; inject `parser.get_format_instructions()` into your prompt so the model knows the shape.
+- **`JsonOutputParser`** returns a plain `dict`; keys must be described in the prompt, and it does not validate them.
+- **Parsers raise `OutputParserException`** on bad output. Wrap the chain with `.with_retry(...)` or handle it with `try/except`.
+- **For typed output straight from the model**, prefer `with_structured_output` (see [Structured output](/langchain/05-structured-output/)) — parsers are the right tool for plain text, prompt-driven chains, and streaming JSON.
+- **The other parsers exist**, but day to day you'll only meet them in agents, the `langchain-classic` package, or niche formats.
