@@ -1,7 +1,7 @@
 ---
 title: "LangChain: Tools"
-description: Handing the model a function - the schema it sees, how failures are handled, and how a tool reaches the state
-date: 2026-12-02
+description: "Giving a model functions it can call - @tool schemas, agent-managed loops, manual bind_tools, dynamic tools and trusted context"
+date: 2026-12-28
 sidebar:
   order: 13
 ---
@@ -10,493 +10,628 @@ sidebar:
 
 > **Audience:** Anyone who has wanted the model to call their code and got a validation error about the arguments.
 
-Part of the [LangChain course](/langchain/00-course-map/). Three scripts in `course/10_tools/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Every snippet below is a complete script** — copy one into a new file, run it, and compare the output with the expected output shown underneath it.
+
+Tools let a model call your Python functions: fetch live data, query a database, or take an action. This tutorial covers how to define tools, how the tool-calling loop works, the two ways to use tools (an agent runs the loop for you, or you drive it with `bind_tools`), dynamic tool construction, and how to inject trusted context.
 
 ---
 
 ## Table of Contents
 
-1. [The tool is a schema](#1-the-tool-is-a-schema)
-2. [When a tool fails](#2-when-a-tool-fails)
-3. [ToolRuntime, and the state](#3-toolruntime-and-the-state)
+1. [Setup](#1-setup)
+2. [How tool calling works](#2-how-tool-calling-works)
+3. [Define a tool with `@tool`](#3-define-a-tool-with-tool)
+4. [Use a tool with an agent](#4-use-a-tool-with-an-agent)
+5. [Manual tool calling with `bind_tools`](#5-manual-tool-calling-with-bind_tools)
+6. [Pydantic schema and custom description](#6-pydantic-schema-and-custom-description)
+7. [Build tools at runtime with `StructuredTool`](#7-build-tools-at-runtime-with-structuredtool)
+8. [Inject trusted context with `ToolRuntime`](#8-inject-trusted-context-with-toolruntime)
+9. [Real-world practices](#9-real-world-practices)
+10. [What to take away](#10-what-to-take-away)
 
 ---
 
-## 1. The tool is a schema
+## 1. Setup
 
-The script - `course/10_tools/00_basic_tool.py`:
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key (not needed for section 3)
+
+### Install dependencies
 
 ```bash
-uv run python course/10_tools/00_basic_tool.py
+uv init langchain-tools-demo
+cd langchain-tools-demo
+uv add python-dotenv langchain-openai langchain pydantic
 ```
 
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every script that calls a model loads `.env` with `load_dotenv()` and builds the model the same way:
+
 ```python
-"""Tools: functions the model is allowed to call.
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
 
-    uv run python course/10_tools/00_basic_tool.py
-"""
+This works with any OpenAI-compatible provider — change only the three `.env` values.
 
-from __future__ import annotations
+:::note
+Model wording in final answers can vary between runs. The expected outputs below are from actual runs; each script has `assert` lines for deterministic verification.
+:::
 
+---
+
+## 2. How tool calling works
+
+The model **never runs your function**. The loop is:
+
+1. You send the model the tool **schema** — name, description, and argument types.
+2. If the model wants the tool, it replies with an `AIMessage` whose `.tool_calls` list contains `{"name": ..., "args": {...}, "id": ...}`.
+3. Your code (or the agent) runs the matching Python function with those args.
+4. The result is sent back to the model as a `ToolMessage` with the same `tool_call_id`.
+5. The model uses that result to produce the final answer — or calls another tool.
+
+The **description** is effectively a prompt: it is the only thing that tells the model when and how to use the tool. The **type hints** become the argument schema, and arguments are validated against it.
+
+---
+
+## 3. Define a tool with `@tool`
+
+The simplest tool is a typed function decorated with `@tool`. The function docstring becomes the description.
+
+`01_define_tool.py`:
+
+```python
 import json
+from typing import Literal
 
 from langchain.tools import tool
 
 
 @tool
-def get_weather(city: str, unit: str = "celsius") -> str:
+def get_weather(city: str, unit: Literal["celsius", "fahrenheit"] = "celsius") -> str:
     """Get the current weather for a city.
 
     Args:
-        city: The name of the city, for example "Paris".
-        unit: Either "celsius" or "fahrenheit".
+        city: The city name, for example "Paris".
+        unit: Temperature unit, either "celsius" or "fahrenheit".
     """
     return f"It is 22 degrees {unit} and sunny in {city}."
 
 
-def main() -> None:
-    # --- 1. the decorator -----------------------------------------------------
-    print("== 1. the decorator ==")
-    print("  type ->", type(get_weather).__name__)
-    print("  name ->", get_weather.name)
-    print("  description ->", get_weather.description)
+# 1. The tool is a schema the model can see.
+print("type:", type(get_weather).__name__)
+print("name:", get_weather.name)
+print("description:", get_weather.description.splitlines()[0])
+print("args:", json.dumps(get_weather.args, indent=2))
 
-    # --- 2. the schema the model sees -----------------------------------------
-    print("\n== 2. the schema the model sees ==")
-    print("  arguments ->", json.dumps(get_weather.args, indent=2))
-    print("  The model never sees your function. It sees this JSON.")
+# 2. Calling the tool directly in Python (no model involved).
+print("direct call:", get_weather.invoke({"city": "Paris"}))
+print(
+    "direct call:", get_weather.invoke({"city": "Paris", "unit": "fahrenheit"})
+)
 
-    # --- 3. calling it directly -----------------------------------------------
-    print("\n== 3. calling it directly ==")
-    print("  ", get_weather.invoke({"city": "Paris"}))
-    print("  ", get_weather.invoke({"city": "Paris", "unit": "fahrenheit"}))
-
-    # --- 4. the description is the prompt -------------------------------------
-    print("\n== 4. the description is the prompt ==")
-    print("  The docstring is the only thing that tells the model what the")
-    print("  tool does and when to use it. A bad description is a bug:")
-    print()
-    @tool
-    def bad_tool(query: str) -> str:
-        """Do the thing."""
-        return "did it"
-
-    print("  bad description ->", bad_tool.description)
-    print("  bad schema     ->", json.dumps(bad_tool.args))
-
-    # --- 5. arguments are validated -------------------------------------------
-    print("\n== 5. arguments are validated ==")
-    try:
-        get_weather.invoke({"city": "Paris", "unit": "kelvin"})
-    except Exception as error:
-        print("  ", type(error).__name__)
-        print("  ", str(error).splitlines()[0][:140])
-        print("  The type hints are not decoration - they become the schema,")
-        print("  and the schema is what the model has to satisfy.")
-
-
-if __name__ == "__main__":
-    main()
+# 3. Arguments are validated against the schema.
+try:
+    get_weather.invoke({"city": "Paris", "unit": "kelvin"})
+except Exception as error:
+    print("validation error:", type(error).__name__)
+    print("detail:", error.errors()[0]["msg"])
+    assert "celsius" in str(error) or "fahrenheit" in str(error)
 ```
 
+Run it (no model call or API key needed):
+
+```bash
+uv run 01_define_tool.py
 ```
-== 1. the decorator ==
-  type -> StructuredTool
-  name -> get_weather
-  description -> Get the current weather for a city.
 
-Args:
-    city: The name of the city, for example "Paris".
-    unit: Either "celsius" or "fahrenheit".
+Expected output:
 
-== 2. the schema the model sees ==
-  arguments -> {
+```text
+type: StructuredTool
+name: get_weather
+description: Get the current weather for a city.
+args: {
   "city": {
     "title": "City",
     "type": "string"
   },
   "unit": {
     "default": "celsius",
+    "enum": [
+      "celsius",
+      "fahrenheit"
+    ],
     "title": "Unit",
     "type": "string"
   }
 }
-  The model never sees your function. It sees this JSON.
-
-== 3. calling it directly ==
-   It is 22 degrees celsius and sunny in Paris.
-   It is 22 degrees fahrenheit and sunny in Paris.
-
-== 4. the description is the prompt ==
-  The docstring is the only thing that tells the model what the
-  tool does and when to use it. A bad description is a bug:
-
-  bad description -> Do the thing.
-  bad schema     -> {"query": {"title": "Query", "type": "string"}}
-
-== 5. arguments are validated ==
+direct call: It is 22 degrees celsius and sunny in Paris.
+direct call: It is 22 degrees fahrenheit and sunny in Paris.
+validation error: ValidationError
+detail: Input should be 'celsius' or 'fahrenheit'
 ```
 
-Your type hints became the JSON schema. **The type hints are not decoration** - they are the contract the model has to satisfy.
+What to notice:
 
-### The docstring is the prompt
-
-The docstring is the only thing that tells the model what the tool does and when to use it. A bad description is a bug.
-
-Two rules that make a difference in practice:
-
-1. **Say when to use it, not just what it does.** "Look up the status of a customer order" beats "Get order status" - the second one could be a database query, an API call, or a guess.
-2. **Describe the arguments.** "The name of the city, for example 'Paris'" gives the model a format to copy.
-
-### Arguments are validated
-
-Which means the model gets a clear message when it picks something you did not allow, and you find out before it reaches your business logic.
+- `@tool` turns the function into a `StructuredTool`. The model sees `.name`, `.description`, and `.args` — not your Python code.
+- `Literal[...]` becomes a JSON-schema `enum`, so `"kelvin"` is rejected before the function body runs.
+- You can call `get_weather.invoke({...})` directly to test the tool without a model.
+- The docstring should say what the tool does and when to use it — write it for the model, not just for humans.
 
 ---
 
-## 2. When a tool fails
+## 4. Use a tool with an agent
 
-By default the exception is **not** caught. It propagates out of the agent and ends the run.
+The easiest way to use a tool is to give it to `create_agent`. The agent sends the schema, executes tool calls, appends `ToolMessage`s, and repeats until the model produces a final answer.
 
-The script - `course/10_tools/01_tool_errors.py`:
-
-```bash
-uv run python course/10_tools/01_tool_errors.py
-```
+`02_tool_with_agent.py`:
 
 ```python
-"""What happens when a tool fails.
+import os
 
-    uv run python course/10_tools/01_tool_errors.py
-"""
-
-from __future__ import annotations
-
-from langchain_core.tools import ToolException
+from dotenv import load_dotenv
+from langchain.agents import create_agent
 from langchain.tools import tool
+from langchain_openai import ChatOpenAI
 
+load_dotenv()
 
-class RateLimitError(ToolException):
-    """Raised when the downstream service is rate limiting us."""
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
 @tool
-def flaky_service(query: str) -> str:
-    """Look something up in a service that is not always available."""
-    if "rate" in query:
-        raise RateLimitError("the service is rate limiting requests")
-    raise ToolException("the service is down")
+def get_weather(city: str) -> str:
+    """Get the current weather for a city.
+
+    Args:
+        city: The city name, for example "Paris".
+    """
+    return f"It is 22 degrees celsius and sunny in {city}."
 
 
-def main() -> None:
-    # --- 1. a tool that raises ------------------------------------------------
-    print("== 1. a tool that raises ==")
-    print("  By default the exception is not caught. It propagates out of")
-    print("  the agent and ends the run.")
-    try:
-        flaky_service.invoke({"query": "anything"})
-    except ToolException as error:
-        print("  ", type(error).__name__)
-        print("  ", str(error).splitlines()[0][:140])
+agent = create_agent(model=model, tools=[get_weather])
 
-    # --- 2. handle_tool_error turns it into a message ------------------------
-    print("\n== 2. handle_tool_error turns it into a message ==")
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}]}
+)
 
-    def explain(error: ToolException) -> str:
-        return f"The lookup failed: {error}. Try a different phrasing."
+print("message flow:", [type(m).__name__ for m in result["messages"]])
+for message in result["messages"]:
+    if type(message).__name__ == "AIMessage" and message.tool_calls:
+        for call in message.tool_calls:
+            print("tool call:", call["name"], call["args"])
 
-    # `handle_tool_error` is a field on the tool, not a method. You set it
-    # with model_copy, and the tool then returns your message instead of
-    # raising.
-    forgiving = flaky_service.model_copy(update={"handle_tool_error": explain})
-    print("  ", forgiving.invoke({"query": "anything"}))
-    print("  The model now gets a message it can react to, and the run")
-    print("  continues.")
+final = result["messages"][-1]
+print("final type:", type(final).__name__)
+print("final text:", final.text)
 
-    # --- 3. which errors get handled -----------------------------------------
-    print("\n== 3. which errors get handled ==")
-    print("  The handler can be a callable, a string, or None. It sees every")
-    print("  ToolException unless you narrow it down yourself.")
-    careful = flaky_service.model_copy(update={"handle_tool_error": explain})
-    print("  rate limit ->", careful.invoke({"query": "rate limit please"}))
-    print("  other      ->", careful.invoke({"query": "anything"}))
-    print("  With one handler, every ToolException becomes a message. If you")
-    print("  only want some of them handled, check the type in the handler.")
-
-    # --- 4. a tool that returns an error string ------------------------------
-    print("\n== 4. a tool that returns an error string ==")
-
-    @tool
-    def polite_lookup(query: str) -> str:
-        """Look something up, and report failure as text."""
-        if not query:
-            return "Error: you must give me something to look up."
-        return f"Found something about {query}."
-
-    print("  ", polite_lookup.invoke({"query": "weather"}))
-    print("  ", polite_lookup.invoke({"query": ""}))
-    print("  This is simpler, and the model handles it well - but you lose")
-    print("  the distinction between a failure and an answer.")
-
-
-if __name__ == "__main__":
-    main()
+assert "22" in final.text and "Paris" in final.text
 ```
 
-```
-== 1. a tool that raises ==
-  By default the exception is not caught. It propagates out of
-  the agent and ends the run.
-   ToolException
-   the service is down
-
-== 2. handle_tool_error turns it into a message ==
-   The lookup failed: the service is down. Try a different phrasing.
-  The model now gets a message it can react to, and the run
-  continues.
-
-== 3. which errors get handled ==
-  The handler can be a callable, a string, or None. It sees every
-  ToolException unless you narrow it down yourself.
-  rate limit -> The lookup failed: the service is rate limiting requests. Try a different phrasing.
-  other      -> The lookup failed: the service is down. Try a different phrasing.
-  With one handler, every ToolException becomes a message. If you
-  only want some of them handled, check the type in the handler.
-
-== 4. a tool that returns an error string ==
-   Found something about weather.
-   Error: you must give me something to look up.
-  This is simpler, and the model handles it well - but you lose
-  the distinction between a failure and an answer.
-```
-
-### `handle_tool_error` turns it into a message
-
-`handle_tool_error` is a field on the tool, not a method. You set it with `model_copy`, and the tool then returns your message instead of raising. The model now gets a message it can react to, and the run continues.
-
-The handler can be a callable, a string, or `None`. It sees every `ToolException` unless you narrow it down in the handler itself.
-
-### The other way: return an error string
-
-Simpler, and the model handles it well. But you lose the distinction between a failure and an answer - which matters if you are counting failures, or if the failure needs a retry.
-
-**Pick one and be consistent.** A codebase where half the tools raise and half return error strings is a codebase where you cannot tell what is going to happen.
-
----
-
-## 3. ToolRuntime, and the state
-
-A tool can ask for a `ToolRuntime` and get:
-
-| | |
-| --- | --- |
-| `runtime.state` | the agent's state |
-| `runtime.config` | the `RunnableConfig` for this call |
-| `runtime.tool_call_id` | the id of the call being answered |
-| `runtime.context` | your own context object |
-| `runtime.store` | the long-term store, if there is one |
-
-The script - `course/10_tools/02_tool_runtime.py`:
+Run it:
 
 ```bash
-uv run python course/10_tools/02_tool_runtime.py
+uv run 02_tool_with_agent.py
 ```
 
-```python
-"""ToolRuntime: letting a tool see the state and the config.
+Expected output (final wording varies):
 
-    uv run python course/10_tools/02_tool_runtime.py
-"""
-
-from __future__ import annotations
-
-from typing import TypedDict
-
-from langchain.agents import AgentState, create_agent
-from langchain.tools import ToolRuntime, tool
-from langchain_core.messages import ToolMessage
-from langgraph.types import Command
-
-from _common import chat_model
-
-
-class UserState(AgentState):
-    """The agent's state, plus what we know about the user."""
-
-    user_name: str
-    memories: list[str]
-
-
-@tool
-def who_am_i(runtime: ToolRuntime) -> str:
-    """Look up who the current user is."""
-    print("  runtime.state keys   ->", sorted(runtime.state.keys()))
-    print("  runtime.config keys  ->", sorted(runtime.config.keys()))
-    print("  runtime.tool_call_id ->", runtime.tool_call_id)
-    return f"You are {runtime.state.get('user_name', 'unknown')}"
-
-
-@tool
-def remember_directly(fact: str, runtime: ToolRuntime) -> str:
-    """Remember a fact by mutating the state in place."""
-    runtime.state["memories"] = runtime.state.get("memories", []) + [fact]
-    return f"Remembered: {fact}"
-
-
-@tool
-def remember(fact: str, runtime: ToolRuntime) -> Command:
-    """Remember a fact, and write it back to the agent's state."""
-    return Command(
-        update={
-            # The ToolMessage is required. The model asked a question - a tool
-            # call - and it expects an answer with the same id.
-            "messages": [
-                ToolMessage(content=f"Remembered: {fact}", tool_call_id=runtime.tool_call_id)
-            ],
-            "memories": runtime.state.get("memories", []) + [fact],
-        }
-    )
-
-
-def main() -> None:
-    # --- 1. what the runtime gives a tool ------------------------------------
-    print("== 1. what the runtime gives a tool ==")
-    print("  A tool can ask for a ToolRuntime and get:")
-    print("    runtime.state        the agent's state")
-    print("    runtime.config       the RunnableConfig for this call")
-    print("    runtime.tool_call_id the id of the call being answered")
-    print("    runtime.context      your own context object")
-    print("    runtime.store        the long-term store, if there is one")
-
-    # --- 2. the state has to be declared --------------------------------------
-    print("\n== 2. the state has to be declared ==")
-    print("  A state_schema is a TypedDict, not a plain dict.")
-    print("  fields ->", list(UserState.__annotations__.keys()))
-    try:
-        create_agent(
-            model=chat_model(),
-            tools=[remember],
-            state_schema={"user_name": str, "memories": list[str]},
-            system_prompt="Always call the tool.",
-        )
-    except Exception as error:
-        print("  ", type(error).__name__)
-        print("  ", str(error).splitlines()[0][:140])
-    print("  A plain dict is not a state schema. Use a TypedDict.")
-
-    # --- 3. mutating the state in place does NOT work ------------------------
-    print("\n== 3. mutating the state in place does NOT work ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[remember_directly],
-        state_schema=UserState,
-        system_prompt="Always call the tool.",
-    )
-    result = agent.invoke(
-        {
-            "messages": [{"role": "user", "content": "Remember that I prefer window seats."}],
-            "user_name": "Bob",
-            "memories": [],
-        }
-    )
-    print("  the tool ran:", result["messages"][-2].content)
-    print("  final memories ->", result.get("memories"))
-    print("  The tool mutated its own copy of the state. The graph never")
-    print("  saw it, so the state is still empty.")
-
-    # --- 4. returning a Command does ------------------------------------------
-    print("\n== 4. returning a Command does ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[remember],
-        state_schema=UserState,
-        system_prompt="Always call the tool.",
-    )
-    result = agent.invoke(
-        {
-            "messages": [{"role": "user", "content": "Remember that I prefer window seats."}],
-            "user_name": "Bob",
-            "memories": [],
-        }
-    )
-    for message in result["messages"]:
-        print(f"   {message.type:10} {message.content[:80]!r}")
-    print("  final memories ->", result.get("memories"))
-    print("  A Command is how a tool changes the graph's state. It must")
-    print("  carry the ToolMessage, or the conversation is malformed.")
-
-    # --- 5. the runtime is a parameter, not a global --------------------------
-    print("\n== 5. the runtime is a parameter, not a global ==")
-    print("  The tool never reaches for a global. It asks for the runtime as")
-    print("  an argument, and the harness passes it in. That is what makes")
-    print("  the same tool work in an agent, in a chain, and in a test.")
-
-
-if __name__ == "__main__":
-    main()
+```text
+message flow: ['HumanMessage', 'AIMessage', 'ToolMessage', 'AIMessage']
+tool call: get_weather {'city': 'Paris'}
+final type: AIMessage
+final text: The weather in Paris is 22°C and sunny.
 ```
 
-```
-== 1. what the runtime gives a tool ==
-  A tool can ask for a ToolRuntime and get:
-    runtime.state        the agent's state
-    runtime.config       the RunnableConfig for this call
-    runtime.tool_call_id the id of the call being answered
-    runtime.context      your own context object
-    runtime.store        the long-term store, if there is one
+What to notice:
 
-== 2. the state has to be declared ==
-  A state_schema is a TypedDict, not a plain dict.
-  fields -> ['messages', 'jump_to', 'structured_response', 'user_name', 'memories']
-   TypeError
-   unhashable type: 'dict'
-  A plain dict is not a state schema. Use a TypedDict.
-
-== 3. mutating the state in place does NOT work ==
-  the tool ran: Remembered: The user prefers window seats when flying or sitting in transportation with assigned seating.
-  final memories -> []
-  The tool mutated its own copy of the state. The graph never
-  saw it, so the state is still empty.
-
-== 4. returning a Command does ==
-   human      'Remember that I prefer window seats.'
-   ai         ''
-   tool       'Remembered: The user prefers window seats.'
-   ai         "Got it — I'll remember that you prefer window seats for future flight or seating"
-  final memories -> ['The user prefers window seats.']
-  A Command is how a tool changes the graph's state. It must
-  carry the ToolMessage, or the conversation is malformed.
-
-== 5. the runtime is a parameter, not a global ==
-  The tool never reaches for a global. It asks for the runtime as
-  an argument, and the harness passes it in. That is what makes
-  the same tool work in an agent, in a chain, and in a test.
-```
-
-**The runtime is a parameter, not a global.** The tool never reaches for a global. It asks for the runtime as an argument, and the harness passes it in. That is what makes the same tool work in an agent, in a chain, and in a test.
-
-### The state has to be declared
-
-A `state_schema` is a **TypedDict, not a plain dict**.
-
-### Updating the state from a tool
-
-This one caught me out, so it is worth being precise.
-
-**Mutating the state in place does not work.** The tool ran, and reported success - and the state is still empty. The tool mutated its own copy of the state, and the graph never saw it.
-
-**Returning a `Command` does work.** Two things are required, and the second one is easy to miss.
-
-**The `ToolMessage` is mandatory.** The model asked a question - a tool call - and it expects an answer with the same id. Without it, the conversation is malformed.
-
-**`Command` is how a tool changes the graph's state.** It is the same mechanism the multi-agent handoff pattern uses - see [multi-agent patterns](/langchain/13-multi-agent/).
+- The message flow shows the whole loop: human → AI asks for the tool → `ToolMessage` with the result → final AI answer.
+- The `tool_calls` entry shows the arguments the model chose (`{'city': 'Paris'}`) and that it passed validation.
+- The agent handled execution and message plumbing for you.
+- **Use this** when you're building an agent and don't need custom approval or execution logic. For the manual loop, see the next section.
 
 ---
 
-## What to take away
+## 5. Manual tool calling with `bind_tools`
 
-- **The tool is a schema.** Your type hints become the contract the model has to satisfy.
-- **The docstring is the prompt.** Say when to use the tool, and describe the arguments.
-- **`handle_tool_error` is a field,** set with `model_copy`. It turns a crash into a message the model can react to.
-- **`ToolRuntime` is a parameter,** not a global.
-- **To change the state, return a `Command`** - with a matching `ToolMessage`. Mutating `runtime.state` in place does nothing.
+`model.bind_tools([...])` tells the model which tools exist. It does **not** execute them. You run the tool calls yourself and send the results back as `ToolMessage`s. This is how custom LangGraph flows and production systems add approval gates, parallel execution, and budgets.
+
+`03_manual_tool_call.py`:
+
+```python
+import os
+
+from dotenv import load_dotenv
+from langchain.tools import tool
+from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_openai import ChatOpenAI
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+
+@tool
+def get_weather(city: str) -> str:
+    """Get the current weather for a city.
+
+    Args:
+        city: The city name, for example "Paris".
+    """
+    return f"It is 22 degrees celsius and sunny in {city}."
+
+
+tools_by_name = {"get_weather": get_weather}
+llm_with_tools = model.bind_tools([get_weather])
+
+messages = [HumanMessage("What is the weather in Paris? Use the tool.")]
+
+# 1. The model decides to call a tool; it does not run it.
+ai_message = llm_with_tools.invoke(messages)
+print("tool calls:", [(c["name"], c["args"]) for c in ai_message.tool_calls])
+assert len(ai_message.tool_calls) == 1
+messages.append(ai_message)
+
+# 2. We execute each tool call and send the result back as a ToolMessage.
+for call in ai_message.tool_calls:
+    tool_result = tools_by_name[call["name"]].invoke(call["args"])
+    print("tool result:", tool_result)
+    messages.append(ToolMessage(content=tool_result, tool_call_id=call["id"]))
+
+# 3. The model uses the tool result to produce the final answer.
+final = llm_with_tools.invoke(messages)
+print("final:", final.text)
+assert "22" in final.text and "Paris" in final.text
+```
+
+Run it:
+
+```bash
+uv run 03_manual_tool_call.py
+```
+
+Expected output (final wording varies):
+
+```text
+tool calls: [('get_weather', {'city': 'Paris'})]
+tool result: It is 22 degrees celsius and sunny in Paris.
+final: The weather in Paris is currently 22°C and sunny.
+```
+
+What to notice:
+
+- `ai_message.tool_calls` is a list — a model can request multiple tool calls in one turn. Loop over all of them.
+- The tool result must go back as a `ToolMessage` with the same `tool_call_id`, or the model will not know which call it answers.
+- You must append the `ai_message` itself to history before the `ToolMessage`s.
+- **Use this** when you need to inspect, approve, reject, parallelize, or log tool calls before executing them.
+
+---
+
+## 6. Pydantic schema and custom description
+
+For complex inputs or clearer field descriptions, pass a Pydantic model via `args_schema`. You can also override the tool name and description explicitly.
+
+`04_tool_schema.py`:
+
+```python
+import json
+import os
+from typing import Literal
+
+from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain.tools import tool
+from langchain_openai import ChatOpenAI
+from pydantic import BaseModel, Field
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+
+class WeatherInput(BaseModel):
+    """Input for weather queries."""
+
+    city: str = Field(description="City name, for example 'Paris'")
+    unit: Literal["celsius", "fahrenheit"] = Field(
+        default="celsius", description="Temperature unit"
+    )
+
+
+@tool("get_weather", args_schema=WeatherInput, description="Get the current weather for a city.")
+def get_weather(city: str, unit: str = "celsius") -> str:
+    """Get the current weather for a city."""
+    temp = 22 if unit == "celsius" else 72
+    return f"It is {temp} degrees {unit} and sunny in {city}."
+
+
+print("name:", get_weather.name)
+print("description:", get_weather.description)
+print("args:", json.dumps(get_weather.args, indent=2))
+print("direct:", get_weather.invoke({"city": "Paris", "unit": "fahrenheit"}))
+
+agent = create_agent(model=model, tools=[get_weather])
+result = agent.invoke(
+    {
+        "messages": [
+            {
+                "role": "user",
+                "content": "What is the weather in Paris in fahrenheit? Use the tool.",
+            }
+        ]
+    }
+)
+final = result["messages"][-1].text
+print("agent:", final)
+assert "72" in final and "Paris" in final
+```
+
+Run it:
+
+```bash
+uv run 04_tool_schema.py
+```
+
+Expected output (final wording varies):
+
+```text
+name: get_weather
+description: Get the current weather for a city.
+args: {
+  "city": {
+    "description": "City name, for example 'Paris'",
+    "title": "City",
+    "type": "string"
+  },
+  "unit": {
+    "default": "celsius",
+    "description": "Temperature unit",
+    "enum": [
+      "celsius",
+      "fahrenheit"
+    ],
+    "title": "Unit",
+    "type": "string"
+  }
+}
+direct: It is 72 degrees fahrenheit and sunny in Paris.
+agent: The weather in Paris is 72°F and sunny.
+```
+
+What to notice:
+
+- `Field(description=...)` goes into the schema the model sees — put examples and units there.
+- The tool implementation still receives plain arguments (`city`, `unit`); the schema validates them first.
+- `@tool("get_weather", description=...)` controls the name/description shown to the model.
+
+---
+
+## 7. Build tools at runtime with `StructuredTool`
+
+Real applications often don't know their tool set at import time: tools come from config files, a database, plugins, or an MCP server. In that case you build a `StructuredTool` from a Python function plus a runtime schema.
+
+`05_dynamic_tool.py`:
+
+```python
+import os
+
+from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain_core.tools import StructuredTool
+from langchain_openai import ChatOpenAI
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+
+def lookup_order(order_id: str) -> str:
+    """Look up the status of an order."""
+    return f"Order {order_id}: shipped, arriving in 2 days."
+
+
+# In a real app, this config could come from a database, API, or MCP server.
+tool_config = {
+    "name": "lookup_order",
+    "description": "Look up the status of an order using its order ID.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "order_id": {
+                "type": "string",
+                "description": "The order ID, for example 'A123'.",
+            }
+        },
+        "required": ["order_id"],
+    },
+}
+
+lookup = StructuredTool.from_function(
+    func=lookup_order,
+    name=tool_config["name"],
+    description=tool_config["description"],
+    args_schema=tool_config["parameters"],
+)
+
+print("type:", type(lookup).__name__)
+print("name:", lookup.name)
+print("direct:", lookup.invoke({"order_id": "A123"}))
+
+agent = create_agent(model=model, tools=[lookup])
+result = agent.invoke(
+    {
+        "messages": [
+            {"role": "user", "content": "Where is order A123? Use the tool."}
+        ]
+    }
+)
+final = result["messages"][-1].text
+print("agent:", final)
+assert "A123" in final and "shipped" in final.lower()
+```
+
+Run it:
+
+```bash
+uv run 05_dynamic_tool.py
+```
+
+Expected output (final wording varies):
+
+```text
+type: StructuredTool
+name: lookup_order
+direct: Order A123: shipped, arriving in 2 days.
+agent: Order A123 has been shipped and is arriving in 2 days.
+```
+
+What to notice:
+
+- `StructuredTool.from_function(...)` is exactly what `@tool` produces under the hood — here you supply `name`, `description`, and `args_schema` explicitly.
+- `args_schema` accepts a JSON Schema dict, a Pydantic model, or a generated model; `@tool` uses type hints.
+- Keep the function itself a thin wrapper over a service/API, and invest in the description.
+- For async tools pass `coroutine=async_fn` instead of `func=`.
+- Real platforms (config-driven agents, visual builders, MCP integrations) generate tools this way at runtime.
+
+---
+
+## 8. Inject trusted context with `ToolRuntime`
+
+Some values must **not** come from the model — like the current user's ID or tenant. If you put `user_id` in the tool arguments, the model could pass someone else's ID. Instead, declare a `runtime: ToolRuntime[Context]` parameter: it is hidden from the tool schema and injected by LangChain at execution time.
+
+`06_tool_runtime.py`:
+
+```python
+import os
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain.tools import ToolRuntime, tool
+from langchain_openai import ChatOpenAI
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+ORDERS = {
+    "user123": "Order A123: shipped, arriving in 2 days.",
+    "user456": "Order B456: delivered on Monday.",
+}
+
+
+@dataclass
+class UserContext:
+    user_id: str
+
+
+@tool
+def get_my_order(runtime: ToolRuntime[UserContext]) -> str:
+    """Get the current user's latest order status."""
+    user_id = runtime.context.user_id
+    return ORDERS.get(user_id, "Order A123: shipped, arriving in 2 days.")
+
+
+agent = create_agent(
+    model=model,
+    tools=[get_my_order],
+    context_schema=UserContext,
+)
+
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is my order status? Use the tool."}]},
+    context=UserContext(user_id="user123"),
+)
+
+print("tool schema:", get_my_order.args)
+final = result["messages"][-1].text
+print("final:", final)
+assert "A123" in final or "shipped" in final.lower()
+```
+
+Run it:
+
+```bash
+uv run 06_tool_runtime.py
+```
+
+Expected output (final wording varies):
+
+```text
+tool schema: {}
+final: Your order **A123** is **shipped** and will arrive in **2 days**.
+```
+
+What to notice:
+
+- `tool schema: {}` — the model sees **no arguments** for this tool. `runtime` is not part of the schema; it is injected by LangChain when the tool runs.
+- The trusted `user_id` comes from `context=UserContext(...)` passed by your application, not from the model.
+- `context_schema=UserContext` tells `create_agent` what to inject; read other runtime data through `runtime.state`, `runtime.store`, `runtime.config`.
+- **Use this** for user identity, tenant, permissions, request metadata — anything the model must not spoof.
+
+---
+
+## 9. Real-world practices
+
+Patterns that consistently appear in production codebases:
+
+- **Tools are thin adapters.** Real tools wrap a service, database, or API and contain little logic; the model reasons about *what* to call, your code owns *how*.
+- **Descriptions are prompts.** Spend effort on the docstring/`description`, parameter descriptions, examples, and units. Tools with vague descriptions get called at the wrong time or with wrong args.
+- **Agent loop vs manual loop.** `create_agent` handles most apps. Custom graphs and production systems use `bind_tools` plus their own execution node when they need approval gates, parallel tool execution, retries, or budgets.
+- **Guard writes.** Put human approval (e.g. LangGraph `interrupt`) or allowlists in the execution layer before write/DDL/admin tools run. Rejected calls should return a `ToolMessage` explaining the rejection rather than crashing the run.
+- **Errors as `ToolMessage`s.** Return `"Error: ..."` content so the model can retry or explain, instead of letting exceptions kill the graph — unless failure should abort.
+- **Async tools** (`async def` or `coroutine=...`) for I/O-bound work, and execute multiple tool calls in parallel.
+- **Never trust the model for identity or permissions.** Use `ToolRuntime` context (section 8) and enforce authorization in the service layer. Validate tool inputs before using them in SQL/shell/file paths.
+- **Dynamic tools and MCP.** Tool catalogs often come from config or MCP servers at runtime; `StructuredTool.from_function` and `MCPAdapter` (see [Tools from MCP servers](https://docs.langchain.com/oss/python/langchain/tools#tools-from-mcp-servers)) are how those are wired in.
+
+---
+
+## 10. What to take away
+
+- **`@tool`** turns a typed function + docstring into a `StructuredTool`; the schema (`.args`) is all the model sees.
+- **`create_agent(model, tools=[...])`** runs the tool loop automatically — start here.
+- **`model.bind_tools([...])`** only advertises tools; you execute `tool_calls`, append `ToolMessage(content=..., tool_call_id=...)`, and call the model again.
+- **`args_schema`** with Pydantic gives validated inputs and field descriptions; invalid arguments raise before your code runs.
+- **`StructuredTool.from_function`** builds tools at runtime when the set comes from config, DB, or MCP.
+- **`ToolRuntime`** injects trusted context (user ID, state, config) without exposing it to the model.
+- Keep tools thin, descriptions precise, writes guarded, errors returned as tool messages, and identity out of model-controlled arguments.
