@@ -1,7 +1,7 @@
 ---
 title: "LangChain: Memory and context"
 description: What survives between calls - checkpoints, threads, stores, namespaces, and trimming what you do not need
-date: 2026-12-02
+date: 2026-12-29
 sidebar:
   order: 17
 ---
@@ -10,7 +10,7 @@ sidebar:
 
 > **Audience:** Anyone who has wondered why their agent forgot the user's name three turns ago.
 
-Part of the [LangChain course](/langchain/00-course-map/). Three scripts in `course/14_memory/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Each lesson starts with a short focus snippet** showing only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
 There are two different mechanisms here, and mixing them up is the usual mistake.
 
@@ -18,127 +18,163 @@ There are two different mechanisms here, and mixing them up is the usual mistake
 
 ## Table of Contents
 
-1. [Short-term memory](#1-short-term-memory)
-2. [Long-term memory](#2-long-term-memory)
-3. [Trimming](#3-trimming)
+1. [Setup](#1-setup)
+2. [Short-term memory](#2-short-term-memory)
+3. [Long-term memory](#3-long-term-memory)
+4. [Trimming](#4-trimming)
+5. [What to take away](#5-what-to-take-away)
 
 ---
 
-## 1. Short-term memory
+## 1. Setup
+
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key (not needed for section 4)
+
+### Install dependencies
+
+```bash
+uv init langchain-memory-demo
+cd langchain-memory-demo
+uv add python-dotenv langchain-openai langchain langgraph
+```
+
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every full script that calls a model loads `.env` with `load_dotenv()` and builds the model the same way:
+
+```python
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
+
+This works with any OpenAI-compatible provider — change only the three `.env` values.
+
+:::note
+Model wording in final answers can vary between runs. The expected outputs below are from actual runs of the full scripts (the trimming script is fully deterministic); each full script has `assert` lines for deterministic verification. Focus snippets assume the shared `model` setup above and any helpers defined in the full script.
+:::
+
+---
+
+## 2. Short-term memory
 
 Short-term memory is scoped to **one thread**. One conversation.
 
-The script - `course/14_memory/00_short_term.py`:
-
-```bash
-uv run python course/14_memory/00_short_term.py
-```
+`00_short_term.py` — focus on a checkpointer and a `thread_id`:
 
 ```python
-"""Short-term memory: a checkpointer and a thread id.
+checkpointer = InMemorySaver()
+agent = create_agent(model=model, checkpointer=checkpointer)
+thread1 = {"configurable": {"thread_id": "1"}}
+thread2 = {"configurable": {"thread_id": "2"}}
 
-    uv run python course/14_memory/00_short_term.py
-"""
+agent.invoke(
+    {"messages": [{"role": "user", "content": "My name is Bob."}]}, thread1
+)
+same = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is my name?"}]}, thread1
+)
+other = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is my name?"}]}, thread2
+)
+```
 
-from __future__ import annotations
+Expected output (`uv run 00_short_term.py`, final wording varies, full script below):
 
+```text
+no checkpointer: I don’t know your name. If you tell me, I can remember it for the rest of our conversation.
+same thread: Your name is Bob.
+other thread: I don’t know your name yet—what would you like me to call you?
+messages in thread 1: 4
+next step: ()
+```
+
+What to notice:
+
+- Without a checkpointer, the agent answered and forgot, in the space of two calls.
+- **The thread id is what ties the two calls together.** It is a key in the config, not a parameter to `invoke`.
+- Same agent, same checkpointer, different thread: no memory.
+- The state is written after every step, so the next call can pick up where the last one stopped. `snapshot.values["messages"]` has four messages (two from each turn) and `next` is empty.
+- `InMemorySaver` keeps it in RAM. A real deployment uses a database-backed checkpointer — see [persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/).
+
+<details>
+<summary>Full runnable script: <code>00_short_term.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain.agents import create_agent
+from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 
-from _common import chat_model
+load_dotenv()
 
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
-def main() -> None:
-    # --- 1. an agent without a checkpointer -----------------------------------
-    print("== 1. an agent without a checkpointer ==")
-    agent = create_agent(model=chat_model())
-    agent.invoke({"messages": [{"role": "user", "content": "My name is Bob."}]})
-    print("  The agent answered. Nothing was kept.")
-    print("  A second call starts from nothing:")
-    result = agent.invoke({"messages": [{"role": "user", "content": "What is my name?"}]})
-    print("  ", result["messages"][-1].content[:90])
+# 1. Without a checkpointer, each call starts from nothing.
+stateless = create_agent(model=model)
+stateless.invoke({"messages": [{"role": "user", "content": "My name is Bob."}]})
+forgot = stateless.invoke(
+    {"messages": [{"role": "user", "content": "What is my name?"}]}
+)
+print("no checkpointer:", forgot["messages"][-1].text)
 
-    # --- 2. add a checkpointer -------------------------------------------------
-    print("\n== 2. add a checkpointer ==")
-    checkpointer = InMemorySaver()
-    agent = create_agent(model=chat_model(), checkpointer=checkpointer)
-    config = {"configurable": {"thread_id": "1"}}
-    agent.invoke({"messages": [{"role": "user", "content": "My name is Bob."}]}, config)
-    print("  The state is now written to a checkpoint after every step.")
+# 2. With a checkpointer, the thread_id ties calls together.
+checkpointer = InMemorySaver()
+agent = create_agent(model=model, checkpointer=checkpointer)
+thread1 = {"configurable": {"thread_id": "1"}}
+thread2 = {"configurable": {"thread_id": "2"}}
 
-    # --- 3. the same thread remembers -----------------------------------------
-    print("\n== 3. the same thread remembers ==")
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "What is my name?"}]}, config
-    )
-    print("  ", result["messages"][-1].content[:120])
-    print("  The thread id is what ties the two calls together.")
+agent.invoke(
+    {"messages": [{"role": "user", "content": "My name is Bob."}]}, thread1
+)
+same = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is my name?"}]}, thread1
+)
+other = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is my name?"}]}, thread2
+)
 
-    # --- 4. a different thread does not ----------------------------------------
-    print("\n== 4. a different thread does not ==")
-    other = {"configurable": {"thread_id": "2"}}
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "What is my name?"}]}, other
-    )
-    print("  ", result["messages"][-1].content[:120])
+print("same thread:", same["messages"][-1].text)
+print("other thread:", other["messages"][-1].text)
+snapshot = agent.get_state(thread1)
+print("messages in thread 1:", len(snapshot.values["messages"]))
+print("next step:", snapshot.next)
 
-    # --- 5. what is in the thread ---------------------------------------------
-    print("\n== 5. what is in the thread ==")
-    snapshot = agent.get_state(config)
-    print("  messages in the checkpoint ->", len(snapshot.values["messages"]))
-    print("  next step ->", snapshot.next)
-    print("  InMemorySaver keeps it in RAM. A real deployment uses a database")
-    print("  backed checkpointer - see the persistence module.")
-
-
-if __name__ == "__main__":
-    main()
+assert "bob" not in forgot["messages"][-1].text.lower()
+assert "bob" in same["messages"][-1].text.lower()
+assert "bob" not in other["messages"][-1].text.lower()
+assert len(snapshot.values["messages"]) == 4
 ```
 
-```
-== 1. an agent without a checkpointer ==
-  The agent answered. Nothing was kept.
-  A second call starts from nothing:
-   I don’t know your name yet—what would you like me to call you?
-
-== 2. add a checkpointer ==
-  The state is now written to a checkpoint after every step.
-
-== 3. the same thread remembers ==
-   Your name is Bob.
-  The thread id is what ties the two calls together.
-
-== 4. a different thread does not ==
-   I don’t know your name yet—what would you like me to call you?
-
-== 5. what is in the thread ==
-  messages in the checkpoint -> 4
-  next step -> ()
-  InMemorySaver keeps it in RAM. A real deployment uses a database
-  backed checkpointer - see the persistence module.
-```
-
-### Without a checkpointer
-
-The agent answered and forgot, in the space of two calls.
-
-### With a checkpointer
-
-**The thread id is what ties the two calls together.** It is a key in the config, not a parameter to `invoke`.
-
-### A different thread, a different conversation
-
-Same agent, same checkpointer, different thread. No memory.
-
-### What is in the thread
-
-The state is written after every step, so the next call can pick up where the last one stopped.
-
-`InMemorySaver` keeps it in RAM. A real deployment uses a database-backed checkpointer - see [persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/).
+</details>
 
 ---
 
-## 2. Long-term memory
+## 3. Long-term memory
 
 Long-term memory is scoped to a **namespace**, and it survives across threads.
 
@@ -148,373 +184,213 @@ Long-term memory is scoped to a **namespace**, and it survives across threads.
 | Survives a new thread | no | yes |
 | Keyed by | `thread_id` | `namespace` + `key` |
 
-The script - `course/14_memory/01_long_term.py`:
-
-```bash
-uv run python course/14_memory/01_long_term.py
-```
+`01_long_term.py` — focus on reading and writing notes through `runtime.store`:
 
 ```python
-"""Long-term memory: a store that outlives the thread.
+@tool
+def save_note(note: str, runtime: ToolRuntime[UserContext]) -> str:
+    """Save a note about the user for later conversations."""
+    namespace = ("users", runtime.context.user_id)
+    runtime.store.put(namespace, note[:40], {"note": note})
+    return f"Saved: {note}"
 
-    uv run python course/14_memory/01_long_term.py
-"""
+@tool
+def read_notes(runtime: ToolRuntime[UserContext]) -> str:
+    """Read every note saved for this user."""
+    items = runtime.store.search(("users", runtime.context.user_id))
+    return "\n".join(item.value["note"] for item in items) or "No notes saved yet."
+```
 
-from __future__ import annotations
+Expected output (`uv run 01_long_term.py`, final wording varies, full script below):
 
-import warnings
-from typing import TypedDict
+```text
+save reply: Saved! I've noted that you're allergic to peanuts, so I'll keep that in mind when suggesting recipes
+new thread, same user: Here's what I have saved about you:
 
+**Allergies:** You're allergic to peanuts.
+
+That's the only note on file so far — e
+bob notes: ['User is allergic to peanuts.']
+alice notes: 0
+```
+
+What to notice:
+
+- A store is a key-value store organised by namespace; a namespace is a tuple like `("users", "bob")`.
+- Two details that cost a run each: `put(namespace, key, value)` takes three arguments, and the value is a **mapping**, not a string — a plain string raises `ValueError` because the store tries to read it as a mapping.
+- **The context is a keyword argument to `invoke`, not a key in the config.** Putting it in the config gives you `runtime.context` as `None`.
+- The `user_id` comes from `context=UserContext("bob")` set by your application, via the `ToolRuntime[UserContext]` injection — not from a model-controlled tool argument.
+- A different thread, the same user: the note was still there. `alice` has no notes because the namespace keeps her stored notes apart from Bob's.
+
+<details>
+<summary>Full runnable script: <code>01_long_term.py</code></summary>
+
+```python
+import os
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.tools import ToolRuntime, tool
+from langchain_openai import ChatOpenAI
 from langgraph.store.memory import InMemoryStore
 
-from _common import chat_model
+load_dotenv()
 
-# The runtime context is a TypedDict, which is a plain dict at runtime.
-# Pydantic complains when it serialises one, and the warning is noise.
-warnings.filterwarnings("ignore", message=".*Pydantic serializer warnings.*")
-warnings.filterwarnings("ignore", message=".*PydanticSerializationUnexpectedValue.*")
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
-class Context(TypedDict):
-    """Who we are talking to."""
-
+@dataclass
+class UserContext:
     user_id: str
 
 
 @tool
-def save_note(note: str, runtime: ToolRuntime) -> str:
+def save_note(note: str, runtime: ToolRuntime[UserContext]) -> str:
     """Save a note about the user for later conversations."""
-    store = runtime.store
-    if store is None:
-        return "There is no store configured."
-    namespace = ("users", runtime.context.get("user_id", "unknown"))
-    # put(namespace, key, value) - the value is a mapping, not a string.
-    store.put(namespace, note[:40], {"note": note})
+    namespace = ("users", runtime.context.user_id)
+    runtime.store.put(namespace, note[:40], {"note": note})
     return f"Saved: {note}"
 
 
 @tool
-def read_notes(runtime: ToolRuntime) -> str:
+def read_notes(runtime: ToolRuntime[UserContext]) -> str:
     """Read every note saved for this user."""
-    store = runtime.store
-    if store is None:
-        return "There is no store configured."
-    namespace = ("users", runtime.context.get("user_id", "unknown"))
-    items = store.search(namespace)
-    if not items:
-        return "No notes saved yet."
-    return "\n".join(item.value["note"] for item in items)
+    items = runtime.store.search(("users", runtime.context.user_id))
+    return "\n".join(item.value["note"] for item in items) or "No notes saved yet."
 
 
-def main() -> None:
-    # --- 1. the difference ------------------------------------------------------
-    print("== 1. the difference ==")
-    print("  Short-term memory (a checkpointer) is scoped to one thread.")
-    print("  Long-term memory (a store) is scoped to a namespace, and")
-    print("  survives across threads.")
+store = InMemoryStore()
+agent = create_agent(
+    model=model,
+    tools=[save_note, read_notes],
+    store=store,
+    context_schema=UserContext,
+    system_prompt="Save what the user tells you, and read notes when asked.",
+)
+save_input = {"messages": [{"role": "user", "content": "Use save_note to remember I am allergic to peanuts."}]}
+read_input = {"messages": [{"role": "user", "content": "Use read_notes to tell me what you know about me."}]}
+saved = agent.invoke(save_input, {"configurable": {"thread_id": "1"}}, context=UserContext("bob"))
+recalled = agent.invoke(read_input, {"configurable": {"thread_id": "2"}}, context=UserContext("bob"))
 
-    # --- 2. the store -----------------------------------------------------------
-    print("\n== 2. the store ==")
-    store = InMemoryStore()
-    print("  type ->", type(store).__name__)
-    print("  A store is a key-value store organised by namespace.")
-    print("  A namespace is a tuple, for example ('users', 'bob').")
-
-    # --- 3. the arguments of put -----------------------------------------------
-    print("\n== 3. the arguments of put ==")
-    store = InMemoryStore()
-    namespace = ("users", "carol")
-    print("  put(namespace, key, value) - three arguments.")
-    print("  The value is a mapping, not a string:")
-    try:
-        store.put(namespace, "a note", "a note")
-    except Exception as error:
-        print("  ", type(error).__name__)
-        print("  ", str(error).splitlines()[0][:120])
-    print("  A plain string is a sequence of characters, and the store")
-    print("  tries to read it as a mapping.")
-
-    # --- 4. an agent with a store ----------------------------------------------
-    print("\n== 4. an agent with a store ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[save_note, read_notes],
-        store=store,
-        context_schema=Context,
-        system_prompt="Save what the user tells you, and read it back.",
-    )
-    # The context is a keyword argument to invoke, not a config key.
-    config = {"configurable": {"thread_id": "1"}}
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "Remember that I am allergic to peanuts."}]},
-        config,
-        context=Context(user_id="bob"),
-    )
-    print("  ", result["messages"][-1].content[:110])
-
-    # --- 5. the context is a keyword argument, not a config key --------------
-    print("\n== 5. the context is a keyword argument, not a config key ==")
-    try:
-        agent.invoke(
-            {"messages": [{"role": "user", "content": "What do you know about me?"}]},
-            {"configurable": {"thread_id": "4", "context": {"user_id": "bob"}}},
-        )
-    except Exception as error:
-        print("  ", type(error).__name__)
-        print("  ", str(error).splitlines()[0][:120])
-    print("  Putting the context in the config does not work - it has to be")
-    print("  the `context=` keyword argument to invoke. In the config it")
-    print("  arrives as None, and the tool trips over it.")
-
-    # --- 6. a new thread, same user --------------------------------------------
-    print("\n== 6. a new thread, same user ==")
-    other_thread = {"configurable": {"thread_id": "2"}}
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "What do you know about me?"}]},
-        other_thread,
-        context=Context(user_id="bob"),
-    )
-    print("  ", result["messages"][-1].content[:160])
-    print("  A different thread, the same user. The note was still there.")
-
-    # --- 7. a different user ------------------------------------------------------
-    print("\n== 7. a different user ==")
-    other_user = {"configurable": {"thread_id": "3"}}
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "What do you know about me?"}]},
-        other_user,
-        context=Context(user_id="alice"),
-    )
-    print("  ", result["messages"][-1].content[:160])
-    print("  The namespace kept Alice's notes away from Bob's.")
-
-
-if __name__ == "__main__":
-    main()
+print("save reply:", saved["messages"][-1].text[:100])
+print("new thread, same user:", recalled["messages"][-1].text[:120])
+bob_items = store.search(("users", "bob"))
+print("bob notes:", [item.value["note"] for item in bob_items])
+print("alice notes:", len(store.search(("users", "alice"))))
+assert len(bob_items) == 1
+assert len(store.search(("users", "alice"))) == 0
+assert "peanut" in recalled["messages"][-1].text.lower()
 ```
 
-```
-== 1. the difference ==
-  Short-term memory (a checkpointer) is scoped to one thread.
-  Long-term memory (a store) is scoped to a namespace, and
-  survives across threads.
-
-== 2. the store ==
-  type -> InMemoryStore
-  A store is a key-value store organised by namespace.
-  A namespace is a tuple, for example ('users', 'bob').
-
-== 3. the arguments of put ==
-  put(namespace, key, value) - three arguments.
-  The value is a mapping, not a string:
-   ValueError
-   dictionary update sequence element #0 has length 1; 2 is required
-  A plain string is a sequence of characters, and the store
-  tries to read it as a mapping.
-
-== 4. an agent with a store ==
-   I've saved that down — you're allergic to peanuts, so I'll steer clear of peanuts and peanut-derived ingredien
-
-== 5. the context is a keyword argument, not a config key ==
-   AttributeError
-   'NoneType' object has no attribute 'get'
-  Putting the context in the config does not work - it has to be
-  the `context=` keyword argument to invoke. In the config it
-  arrives as None, and the tool trips over it.
-
-== 6. a new thread, same user ==
-   Here's what I've got saved about you:
-
-**Peanut allergy** — I've noted that you're allergic to peanuts, and that I should always avoid peanuts and peanut-derive
-  A different thread, the same user. The note was still there.
-
-== 7. a different user ==
-   I don't have any saved notes about you yet, so there's nothing to report.
-
-Here's what I can tell you about how this works:
-
-- **I can remember things you tell 
-  The namespace kept Alice's notes away from Bob's.
-```
-
-### The arguments of `put`
-
-Two details that cost a run each: `put(namespace, key, value)` takes three arguments, and the value is a mapping, not a string.
-
-### The context is a keyword argument
-
-**The context is a keyword argument to `invoke`, not a key in the config.** Putting it in the config gives you `runtime.context` as `None`.
-
-### The same user, a new thread
-
-A different thread, the same user, and the note was still there. That is the difference from a checkpointer.
-
-### A different user
-
-The namespace kept Alice's notes away from Bob's.
+</details>
 
 ---
 
-## 3. Trimming
+## 4. Trimming
 
-There is no `TrimMessages` in langchain-core 1.8.5. So the trimming lesson does it by hand, which is a good thing - the mechanism is four lines.
+Rather than hiding the policy inside a helper, this lesson does the trimming by hand — the mechanism is four lines, and knowing it means you can write your own policy. (`langchain-core` also ships a `trim_messages` helper; writing the policy yourself shows exactly what it does.)
 
-The script - `course/14_memory/02_trimming.py`:
-
-```bash
-uv run python course/14_memory/02_trimming.py
-```
+`02_trimming.py` — focus on the `trim` policy:
 
 ```python
-"""Trimming a conversation that has grown too long.
+def trim(messages: list, keep_last: int = 4, keep_system: bool = True) -> list:
+    """Keep the system message and the last few messages."""
+    system = [m for m in messages if isinstance(m, SystemMessage)]
+    rest = [m for m in messages if not isinstance(m, SystemMessage)]
+    if keep_system and system:
+        return system + rest[-keep_last:]
+    return rest[-keep_last:]
+```
 
-There is no TrimMessages in langchain-core 1.8.5, so this lesson does the
-trimming by hand. That is a good thing: the mechanism is four lines, and
-knowing it means you can write your own policy.
+Expected output (`uv run 02_trimming.py`, no API key needed, deterministic, full script below):
 
-    uv run python course/14_memory/02_trimming.py
-"""
+```text
+before: 13 after: 5
+system   You are a helpful assistant.
+human    Question 4
+ai       Answer 4
+human    Question 5
+ai       Answer 5
+no system: 4 ['Question 4', 'Answer 4', 'Question 5', 'Answer 5']
+keep_last=2: ['You are a helpful assistant.', 'Question 5', 'Answer 5']
+```
 
-from __future__ import annotations
+What to notice:
 
+- A long conversation does two things: it costs tokens, and the model gets distracted by the old turns.
+- `trim` keeps the system message first, then the last `keep_last` messages (here, the system message plus Questions/Answers 4 and 5).
+- Drop the system message (`keep_system=False`) and the model forgets its instructions. Keep it, always, unless you are deliberately resetting.
+- The name the user gave in turn 1 is gone. **Trimming is a policy decision with a real cost, not a free win.**
+- In a plain chain, trim before the prompt:
+
+  ```text
+  history | trim | prompt | model
+  ```
+
+- In an agent, use middleware instead — it runs around the model call. `ContextEditingMiddleware` prunes old **tool results** (today `ClearToolUsesEdit` is the only strategy it supports), and `SummarizationMiddleware` goes further: it *summarises* the old turns instead of dropping them, which keeps the information at a fraction of the tokens.
+
+<details>
+<summary>Full runnable script: <code>02_trimming.py</code></summary>
+
+```python
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 
-def trim(
-    messages: list,
-    keep_last: int = 4,
-    keep_system: bool = True,
-) -> list:
-    """Keep the system message and the last few turns.
-
-    The system message is the instructions. The last few messages are what
-    the conversation is about. Everything between them is history that the
-    model can usually do without.
-    """
-    system = [message for message in messages if isinstance(message, SystemMessage)]
-    rest = [message for message in messages if not isinstance(message, SystemMessage)]
-
+def trim(messages: list, keep_last: int = 4, keep_system: bool = True) -> list:
+    """Keep the system message and the last few messages."""
+    system = [m for m in messages if isinstance(m, SystemMessage)]
+    rest = [m for m in messages if not isinstance(m, SystemMessage)]
     if keep_system and system:
         return system + rest[-keep_last:]
     return rest[-keep_last:]
 
 
-def main() -> None:
-    # --- 1. a conversation that grew -------------------------------------------
-    print("== 1. a conversation that grew ==")
-    history = [SystemMessage(content="You are a helpful assistant.")]
-    for index in range(6):
-        history.append(HumanMessage(content=f"Question {index}"))
-        history.append(AIMessage(content=f"Answer {index}"))
-    print("  messages ->", len(history))
-    print("  A long conversation does two things: it costs tokens, and the")
-    print("  model gets distracted by the old turns.")
+history = [SystemMessage(content="You are a helpful assistant.")]
+for index in range(6):
+    history.append(HumanMessage(content=f"Question {index}"))
+    history.append(AIMessage(content=f"Answer {index}"))
 
-    # --- 2. trim it -----------------------------------------------------------
-    print("\n== 2. trim it ==")
-    trimmed = trim(history, keep_last=4)
-    print("  messages ->", len(trimmed))
-    for message in trimmed:
-        print(f"   {message.type:10} {message.content}")
+trimmed = trim(history, keep_last=4)
+print("before:", len(history), "after:", len(trimmed))
+for message in trimmed:
+    print(f"{message.type:8} {message.content}")
+assert len(history) == 13
+assert len(trimmed) == 5
+assert isinstance(trimmed[0], SystemMessage)
+assert [m.content for m in trimmed[1:]] == [
+    "Question 4",
+    "Answer 4",
+    "Question 5",
+    "Answer 5",
+]
 
-    # --- 3. keep the system message ------------------------------------------
-    print("\n== 3. keep the system message ==")
-    trimmed = trim(history, keep_last=4, keep_system=False)
-    print("  messages ->", len(trimmed))
-    for message in trimmed:
-        print(f"   {message.type:10} {message.content}")
-    print("  Drop the system message and the model forgets its instructions.")
-    print("  Keep it, always, unless you are deliberately resetting.")
+no_system = trim(history, keep_last=4, keep_system=False)
+print("no system:", len(no_system), [m.content for m in no_system])
+assert len(no_system) == 4
+assert all(not isinstance(m, SystemMessage) for m in no_system)
 
-    # --- 4. the trade-off ------------------------------------------------------
-    print("\n== 4. the trade-off ==")
-    trimmed = trim(history, keep_last=2)
-    print("  keep_last=2 ->", [message.content for message in trimmed])
-    print("  The name the user gave in turn 1 is gone. Trimming is a policy")
-    print("  decision with a real cost, not a free win.")
-
-    # --- 5. where this belongs -------------------------------------------------
-    print("\n== 5. where this belongs ==")
-    print("  In a plain chain, trim before the prompt:")
-    print("    history | trim | prompt | model")
-    print("  In an agent, use the middleware instead - it runs around the")
-    print("  model call. ContextEditingMiddleware prunes old tool results,")
-    print("  and SummarizationMiddleware summarises the old turns instead of")
-    print("  dropping them.")
-
-
-if __name__ == "__main__":
-    main()
+tiny = trim(history, keep_last=2)
+print("keep_last=2:", [m.content for m in tiny])
+assert [m.content for m in tiny] == [
+    "You are a helpful assistant.",
+    "Question 5",
+    "Answer 5",
+]
 ```
 
-```
-== 1. a conversation that grew ==
-  messages -> 13
-  A long conversation does two things: it costs tokens, and the
-  model gets distracted by the old turns.
-
-== 2. trim it ==
-  messages -> 5
-   system     You are a helpful assistant.
-   human      Question 4
-   ai         Answer 4
-   human      Question 5
-   ai         Answer 5
-
-== 3. keep the system message ==
-  messages -> 4
-   human      Question 4
-   ai         Answer 4
-   human      Question 5
-   ai         Answer 5
-  Drop the system message and the model forgets its instructions.
-  Keep it, always, unless you are deliberately resetting.
-
-== 4. the trade-off ==
-  keep_last=2 -> ['You are a helpful assistant.', 'Question 5', 'Answer 5']
-  The name the user gave in turn 1 is gone. Trimming is a policy
-  decision with a real cost, not a free win.
-
-== 5. where this belongs ==
-  In a plain chain, trim before the prompt:
-    history | trim | prompt | model
-  In an agent, use the middleware instead - it runs around the
-  model call. ContextEditingMiddleware prunes old tool results,
-  and SummarizationMiddleware summarises the old turns instead of
-  dropping them.
-```
-
-### A conversation that grew
-
-A long conversation does two things: it costs tokens, and the model gets distracted by the old turns.
-
-### Keep the system message
-
-Drop the system message and the model forgets its instructions. Keep it, always, unless you are deliberately resetting.
-
-### The trade-off
-
-The name the user gave in turn 1 is gone. **Trimming is a policy decision with a real cost, not a free win.**
-
-### Where this belongs
-
-In a plain chain, trim before the prompt:
-
-```
-    history | trim | prompt | model
-```
-
-In an agent, use the middleware instead - it runs around the model call. `ContextEditingMiddleware` prunes old **tool results** (today `ClearToolUsesEdit` is the only strategy it supports), and `SummarizationMiddleware` goes further: it *summarises* the old turns instead of dropping them, which keeps the information at a fraction of the tokens.
+</details>
 
 ---
 
-## What to take away
+## 5. What to take away
 
 - **A checkpointer is scoped to a thread.** Same agent, different `thread_id`, no memory.
 - **A store is scoped to a namespace** and survives across threads.
 - **The context is a keyword argument** to `invoke`: `agent.invoke(input, config, context=...)`.
 - **`store.put(namespace, key, value)`** takes three arguments, and the value is a mapping.
-- **There is no `TrimMessages` in this version.** Write your own policy, or use the middleware.
-- **Trimming loses information.** Summarising loses less.
+- **Trimming the policy by hand is four lines** (and `trim_messages` is available in `langchain-core`): pick a policy deliberately, and remember trimming loses information — summarising loses less.

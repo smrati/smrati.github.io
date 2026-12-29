@@ -1,7 +1,7 @@
 ---
 title: "LangChain: Multi-agent patterns"
 description: Handoffs, subagents and routers - three ways to split an agent, and how to tell them apart
-date: 2026-12-02
+date: 2026-12-29
 sidebar:
   order: 16
 ---
@@ -10,7 +10,7 @@ sidebar:
 
 > **Audience:** Anyone who has read "use multiple agents" and wanted to know which kind they actually need.
 
-Part of the [LangChain course](/langchain/00-course-map/). Three scripts in `course/13_multi_agent/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Each lesson starts with a short focus snippet** showing only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
 There are three shapes, and they differ in more than their shape.
 
@@ -18,313 +18,322 @@ There are three shapes, and they differ in more than their shape.
 
 ## Table of Contents
 
-1. [Handoffs](#1-handoffs)
-2. [Subagents](#2-subagents)
-3. [Routers](#3-routers)
-4. [Which one](#4-which-one)
+1. [Setup](#1-setup)
+2. [Handoffs](#2-handoffs)
+3. [Subagents](#3-subagents)
+4. [Routers](#4-routers)
+5. [Which one](#5-which-one)
+6. [What to take away](#6-what-to-take-away)
 
 ---
 
-## 1. Handoffs
+## 1. Setup
+
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key (used in every section of this tutorial)
+
+### Install dependencies
+
+```bash
+uv init langchain-multi-agent-demo
+cd langchain-multi-agent-demo
+uv add python-dotenv langchain-openai langchain langgraph
+```
+
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every full script loads `.env` with `load_dotenv()` and builds the model the same way:
+
+```python
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
+
+This works with any OpenAI-compatible provider — change only the three `.env` values.
+
+:::note
+Model wording in final answers can vary between runs, and the router's classification is model-generated. The expected outputs below are from actual runs of the full scripts; each full script has `assert` lines for deterministic verification. Focus snippets assume the shared `model` setup above and any helpers defined in the full script.
+:::
+
+---
+
+## 2. Handoffs
 
 There is no `handoff()` helper in this version of LangChain. **A handoff is a tool that returns a `Command`.** The `Command` updates the state, and the agent reads that state to decide how to behave next. (`Command` is a graph primitive - see [the LangGraph API](/langgraph/15-langgraph/).)
 
-The script - `course/13_multi_agent/00_handoff.py`:
-
-```bash
-uv run python course/13_multi_agent/00_handoff.py
-```
+`00_handoff.py` — focus on a tool that updates state and returns a `Command`:
 
 ```python
-"""Handoffs: one agent passing control to another.
+@tool
+def transfer_to_specialist(runtime: ToolRuntime) -> Command:
+    """Transfer the conversation to the specialist agent."""
+    message = ToolMessage(
+        content="Transferred to specialist", tool_call_id=runtime.tool_call_id
+    )
+    return Command(
+        update={"messages": [message], "current_step": "specialist"}
+    )
+```
 
-    uv run python course/13_multi_agent/00_handoff.py
-"""
+Expected output (`uv run 00_handoff.py`, final wording varies, full script below):
 
-from __future__ import annotations
+```text
+message types: ['human', 'ai', 'tool', 'ai']
+current_step: specialist
+final: Since the device is under warranty, the repair will be handled at no cost to you — our warranty service will either repl
+```
 
-from typing import TypedDict
+What to notice:
 
+- There is no `handoff()` helper: a handoff is a tool that returns a `Command`, and the `Command` updates `current_step` in the agent's state.
+- The `ToolMessage` is required — the same rule as in the [tools lesson](/langchain/10-tools/). The model asked a question (a tool call), and it expects an answer with the same id.
+- `runtime: ToolRuntime` is injected by LangChain and is **not** exposed as a tool argument. The tool reads `runtime.tool_call_id` to answer the call correctly.
+- `@dynamic_prompt` reads `request.state["current_step"]`: on the next turn the agent sees a different system prompt. **Nothing special happened to the agent** — it just saw different instructions.
+- Handoffs are for **sequential constraints**: collect this before you are allowed to do that. Customer support is the classic case — get the warranty id before you offer a refund.
+
+<details>
+<summary>Full runnable script: <code>00_handoff.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain.agents import AgentState, create_agent
 from langchain.agents.middleware import dynamic_prompt
-from langchain.tools import tool
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import ToolMessage
+from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 
-from _common import chat_model
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
 class SupportState(AgentState):
-    """The agent's state, plus which step we are on."""
+    """Agent state plus the current support step."""
 
     current_step: str
 
 
-def main() -> None:
-    # --- 1. what a handoff is ---------------------------------------------------
-    print("== 1. what a handoff is ==")
-    print("  There is no handoff() helper in this version of LangChain.")
-    print("  A handoff is a tool that returns a Command. The Command")
-    print("  updates the state, and the agent reads that state to decide")
-    print("  how to behave next.")
-
-    # --- 2. a tool that returns a Command ---------------------------------------
-    print("\n== 2. a tool that returns a Command ==")
-
-    @tool
-    def transfer_to_specialist(runtime) -> Command:
-        """Transfer to the specialist agent."""
-        from langchain_core.messages import ToolMessage
-
-        return Command(
-            update={
-                # The ToolMessage is required. The model asked a question - a
-                # tool call - and it expects an answer with the same id.
-                "messages": [
-                    ToolMessage(
-                        content="Transferred to specialist",
-                        tool_call_id=runtime.tool_call_id,
-                    )
-                ],
-                "current_step": "specialist",
-            }
-        )
-
-    # --- 3. a state-driven prompt ------------------------------------------------
-    print("\n== 3. a state-driven prompt ==")
-
-    @dynamic_prompt
-    def instructions(request) -> str:
-        step = request.state.get("current_step", "intake")
-        if step == "specialist":
-            return (
-                "You are the specialist. The device is under warranty. "
-                "Give the technical repair process."
-            )
-        return (
-            "You are intake. A customer has a broken device. "
-            "Use the transfer_to_specialist tool to hand over to the "
-            "specialist, and say what you need to know first."
-        )
-
-    agent = create_agent(
-        model=chat_model(),
-        tools=[transfer_to_specialist],
-        state_schema=SupportState,
-        middleware=[instructions],
+@tool
+def transfer_to_specialist(runtime: ToolRuntime) -> Command:
+    """Transfer the conversation to the specialist agent."""
+    message = ToolMessage(
+        content="Transferred to specialist", tool_call_id=runtime.tool_call_id
+    )
+    return Command(
+        update={"messages": [message], "current_step": "specialist"}
     )
 
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "My phone screen is cracked."}]}
-    )
-    for message in result["messages"]:
-        print(f"   {message.type:10} {message.content[:90]!r}")
-        for call in getattr(message, "tool_calls", []):
-            print(f"                -> {call['name']}({call['args']})")
-    print("  current_step ->", result.get("current_step"))
 
-    # --- 4. the mechanism ---------------------------------------------------------
-    print("\n== 4. the mechanism ==")
-    print("  The tool changed a state field. The prompt reads that field.")
-    print("  Nothing special happened to the agent - it just saw a different")
-    print("  system prompt on the next turn.")
-
-    # --- 5. when to use it ----------------------------------------------------------
-    print("\n== 5. when to use it ==")
-    print("  Handoffs are for sequential constraints: collect this before")
-    print("  you are allowed to do that. Customer support is the classic case.")
+@dynamic_prompt
+def instructions(request) -> str:
+    if request.state.get("current_step") == "specialist":
+        return "You are the specialist. The device is under warranty. Explain the repair in two sentences."
+    return "You are intake. The customer has a broken phone screen. Use transfer_to_specialist to hand over."
 
 
-if __name__ == "__main__":
-    main()
+agent = create_agent(
+    model=model,
+    tools=[transfer_to_specialist],
+    state_schema=SupportState,
+    middleware=[instructions],
+)
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "My phone screen is cracked."}]}
+)
+
+print("message types:", [message.type for message in result["messages"]])
+print("current_step:", result.get("current_step"))
+final = result["messages"][-1].text
+print("final:", final[:120])
+assert result.get("current_step") == "specialist"
+assert any(message.type == "tool" for message in result["messages"])
+assert final.strip()
 ```
 
-```
-== 1. what a handoff is ==
-  There is no handoff() helper in this version of LangChain.
-  A handoff is a tool that returns a Command. The Command
-  updates the state, and the agent reads that state to decide
-  how to behave next.
-
-== 2. a tool that returns a Command ==
-
-== 3. a state-driven prompt ==
-   human      'My phone screen is cracked.'
-   ai         "I'll hand this over to our repair specialist now. Let me pass along what I have so far."
-                -> transfer_to_specialist({'runtime': {'customer_intake': 'Customer reports a broken device: cracked phone screen.', 'issue': 'Cracked phone screen'}})
-   tool       'Transferred to specialist'
-   ai         "You're now speaking with our repair specialist. Here's the technical repair process for yo"
-  current_step -> specialist
-
-== 4. the mechanism ==
-  The tool changed a state field. The prompt reads that field.
-  Nothing special happened to the agent - it just saw a different
-  system prompt on the next turn.
-
-== 5. when to use it ==
-  Handoffs are for sequential constraints: collect this before
-  you are allowed to do that. Customer support is the classic case.
-```
-
-The `ToolMessage` is required - the same rule as in the [tools lesson](/langchain/10-tools/). The model asked a question, and it expects an answer with the same id.
-
-### The mechanism
-
-The tool changed a state field. The prompt reads that field. **Nothing special happened to the agent** - it just saw a different system prompt on the next turn.
-
-### When to use it
-
-Handoffs are for **sequential constraints**: collect this before you are allowed to do that. Customer support is the classic case - get the warranty id before you offer a refund.
+</details>
 
 ---
 
-## 2. Subagents
+## 3. Subagents
 
 A subagent is just another agent, wrapped as a tool.
 
-The script - `course/13_multi_agent/01_subagent.py`:
-
-```bash
-uv run python course/13_multi_agent/01_subagent.py
-```
+`01_subagent.py` — focus on wrapping an agent as a tool:
 
 ```python
-"""Subagents: an agent that calls another agent as a tool.
+@tool("lookup_order")
+def call_orders_agent(query: str) -> str:
+    """Look up an order. Use this for anything about order status."""
+    result = orders_agent.invoke(
+        {"messages": [{"role": "user", "content": query}]}
+    )
+    return result["messages"][-1].content
+```
 
-    uv run python course/13_multi_agent/01_subagent.py
-"""
+Expected output (`uv run 01_subagent.py`, final wording varies, full script below):
 
-from __future__ import annotations
+```text
+subagent type: CompiledStateGraph
+tool name: lookup_order
+message types: ['human', 'ai', 'tool', 'ai']
+final: Order A-123 has been shipped and is due to arrive Friday.
+```
 
+What to notice:
+
+- `orders_agent` is just another agent (`CompiledStateGraph`) with its own tool `lookup_order`.
+- Wrapping it as a tool with `@tool("lookup_order")` gives the supervisor a single callable: the description and name are all the supervisor sees.
+- The subagent starts with a **clean context**. It sees only the query the supervisor gives it, and nothing else — the supervisor's context window stays small, at the cost of having to pass in whatever the subagent needs.
+- A supervisor can call several subagents in one turn, and LangChain runs those tool calls concurrently.
+
+<details>
+<summary>Full runnable script: <code>01_subagent.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.tools import tool
+from langchain_openai import ChatOpenAI
 
-from _common import chat_model
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
-def main() -> None:
-    # --- 1. build the subagent --------------------------------------------------
-    print("== 1. build the subagent ==")
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order in the customer database."""
+    return f"Order {order_id}: shipped, arrives Friday."
 
-    @tool
-    def lookup_order(order_id: str) -> str:
-        """Look up an order in the customer database."""
-        return f"Order {order_id}: shipped, arrives Friday."
 
-    orders_agent = create_agent(
-        model=chat_model(),
-        tools=[lookup_order],
-        system_prompt="You look up orders. Answer with the facts only.",
+orders_agent = create_agent(
+    model=model,
+    tools=[lookup_order],
+    system_prompt="You look up orders. Answer with the facts only.",
+)
+
+
+@tool("lookup_order")
+def call_orders_agent(query: str) -> str:
+    """Look up an order. Use this for anything about order status."""
+    result = orders_agent.invoke(
+        {"messages": [{"role": "user", "content": query}]}
     )
-    print("  type ->", type(orders_agent).__name__)
-    print("  (a subagent is just another agent)")
-
-    # --- 2. wrap it as a tool ----------------------------------------------------
-    print("\n== 2. wrap it as a tool ==")
-
-    @tool("lookup_order")
-    def call_orders_agent(query: str) -> str:
-        """Look up an order. Use this for anything about order status."""
-        result = orders_agent.invoke(
-            {"messages": [{"role": "user", "content": query}]}
-        )
-        return result["messages"][-1].content
-
-    print("  name ->", call_orders_agent.name)
-    print("  description ->", call_orders_agent.description)
-
-    # --- 3. the supervisor --------------------------------------------------------
-    print("\n== 3. the supervisor ==")
-    supervisor = create_agent(
-        model=chat_model(),
-        tools=[call_orders_agent],
-        system_prompt=(
-            "You are a support agent. Use the order tool for anything about "
-            "orders. Keep the final answer short."
-        ),
-    )
-    result = supervisor.invoke(
-        {"messages": [{"role": "user", "content": "Where is order A-123?"}]}
-    )
-    for message in result["messages"]:
-        print(f"   {message.type:10} {message.content[:90]!r}")
-
-    # --- 4. the context isolation ------------------------------------------------
-    print("\n== 4. the context isolation ==")
-    print("  The subagent starts with a clean context. It sees the query the")
-    print("  supervisor gives it, and nothing else.")
-    print("  That keeps the supervisor's context window small, at the cost of")
-    print("  having to pass in whatever the subagent needs.")
-
-    # --- 5. subagents can run in parallel -----------------------------------------
-    print("\n== 5. subagents can run in parallel ==")
-    print("  A supervisor can call several subagents in one turn, and LangChain")
-    print("  runs those tool calls concurrently.")
+    return result["messages"][-1].content
 
 
-if __name__ == "__main__":
-    main()
+supervisor = create_agent(
+    model=model,
+    tools=[call_orders_agent],
+    system_prompt="You are a support agent. Use the order tool for order questions. Keep the final answer short.",
+)
+result = supervisor.invoke(
+    {"messages": [{"role": "user", "content": "Where is order A-123?"}]}
+)
+
+print("subagent type:", type(orders_agent).__name__)
+print("tool name:", call_orders_agent.name)
+print("message types:", [message.type for message in result["messages"]])
+final = result["messages"][-1].text
+print("final:", final)
+assert type(orders_agent).__name__ == "CompiledStateGraph"
+assert call_orders_agent.name == "lookup_order"
+assert any(message.type == "tool" for message in result["messages"])
+assert "A-123" in final
 ```
 
-```
-== 1. build the subagent ==
-  type -> CompiledStateGraph
-  (a subagent is just another agent)
-
-== 2. wrap it as a tool ==
-  name -> lookup_order
-  description -> Look up an order. Use this for anything about order status.
-
-== 3. the supervisor ==
-   human      'Where is order A-123?'
-   ai         "I'll look up that order for you."
-   tool       'Order A-123: shipped, arrives Friday.'
-   ai         'Order A-123 has shipped and is due to arrive Friday.'
-
-== 4. the context isolation ==
-  The subagent starts with a clean context. It sees the query the
-  supervisor gives it, and nothing else.
-  That keeps the supervisor's context window small, at the cost of
-  having to pass in whatever the subagent needs.
-
-== 5. subagents can run in parallel ==
-  A supervisor can call several subagents in one turn, and LangChain
-  runs those tool calls concurrently.
-```
-
-### The context isolation
-
-The subagent starts with a **clean context**. It sees the query the supervisor gives it, and nothing else.
-
-That is the point: the supervisor's context window stays small, because the subagent's work does not pollute it. The cost is that you have to pass in whatever the subagent needs.
-
-A supervisor can call several subagents in one turn, and LangChain runs those tool calls concurrently.
+</details>
 
 ---
 
-## 3. Routers
+## 4. Routers
 
 A router classifies the question and dispatches. It is **one step**, not a conversation.
 
-The script - `course/13_multi_agent/02_router.py`:
-
-```bash
-uv run python course/13_multi_agent/02_router.py
-```
+`02_router.py` — focus on classifying the question and dispatching to one specialist:
 
 ```python
-"""A router: classify the question, then pick one specialist.
+classifier = ChatPromptTemplate.from_template(
+    "Classify the question with one word, 'billing' or 'technical'. Q: {question}"
+) | model | StrOutputParser()
 
-    uv run python course/13_multi_agent/02_router.py
-"""
+question = "How long do refunds take?"
+label = classifier.invoke({"question": question}).strip().lower()
+if "billing" in label:
+    label = "billing"
+elif "technical" in label:
+    label = "technical"
+chosen = billing if label == "billing" else technical
+result = chosen.invoke({"messages": [{"role": "user", "content": question}]})
+print(label, result["messages"][-1].text)
+```
 
-from __future__ import annotations
+Expected output (`uv run 02_router.py`, final wording varies, full script below):
 
+```text
+label: billing
+agent type: CompiledStateGraph
+answer: Refunds are issued within **5 working days**.
+```
+
+What to notice:
+
+- The router is a chain (`prompt | model | StrOutputParser()`) that returns one label, then a Python `if` chooses which agent to invoke.
+- It is **one step**: the router keeps no state, and the user never talks to the specialist directly. A follow-up question has to be classified again from scratch.
+- **A supervisor is not a router.** A supervisor is a full agent that maintains conversation context and decides which subagents to call across multiple turns. A router is a single classification step.
+- A router costs one extra model call and gives you isolation; a supervisor costs more turns but can chain specialists together.
+
+<details>
+<summary>Full runnable script: <code>02_router.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain.agents import create_agent
+from langchain.tools import tool
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain.tools import tool
+from langchain_openai import ChatOpenAI
 
-from _common import chat_model
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
 @tool
@@ -339,100 +348,43 @@ def technical_faq(question: str) -> str:
     return "Technical answer: check the logs for a stack trace."
 
 
-def main() -> None:
-    model = chat_model()
-
-    # --- 1. a classifier -------------------------------------------------------
-    print("== 1. a classifier ==")
-    classifier = (
-        ChatPromptTemplate.from_template(
-            "Answer with exactly one word, 'billing' or 'technical'. "
-            "Question: {question}"
-        )
-        | model
-        | StrOutputParser()
+classifier = (
+    ChatPromptTemplate.from_template(
+        "Classify the question with one word, 'billing' or 'technical'. Q: {question}"
     )
-    for question in [
-        "How long do refunds take?",
-        "The app crashes when I upload a file",
-        "Can I pay by invoice?",
-    ]:
-        answer = classifier.invoke({"question": question}).strip().lower()
-        print(f"  {question:42} -> {answer}")
+    | model
+    | StrOutputParser()
+)
 
-    # --- 2. two specialists ----------------------------------------------------
-    print("\n== 2. two specialists ==")
-    billing = create_agent(
-        model=model,
-        tools=[billing_faq],
-        system_prompt="You handle billing questions. Be brief.",
-    )
-    technical = create_agent(
-        model=model,
-        tools=[technical_faq],
-        system_prompt="You handle technical questions. Be brief.",
-    )
-    print("  billing agent   ->", type(billing).__name__)
-    print("  technical agent ->", type(technical).__name__)
+billing = create_agent(
+    model=model, tools=[billing_faq], system_prompt="You handle billing. Be brief."
+)
+technical = create_agent(
+    model=model, tools=[technical_faq], system_prompt="You handle technical. Be brief."
+)
 
-    # --- 3. route --------------------------------------------------------------
-    print("\n== 3. route ==")
-    question = "How long do refunds take?"
-    label = classifier.invoke({"question": question}).strip().lower()
-    chosen = billing if label.startswith("billing") else technical
-    result = chosen.invoke({"messages": [{"role": "user", "content": question}]})
-    print(f"  routed to -> {label}")
-    print("  answer    ->", result["messages"][-1].content)
+question = "How long do refunds take?"
+label = classifier.invoke({"question": question}).strip().lower()
+if "billing" in label:
+    label = "billing"
+elif "technical" in label:
+    label = "technical"
+chosen = billing if label == "billing" else technical
+result = chosen.invoke({"messages": [{"role": "user", "content": question}]})
+answer = result["messages"][-1].text
 
-    # --- 4. a router is one step, not a conversation ---------------------------
-    print("\n== 4. a router is one step, not a conversation ==")
-    print("  A router classifies and dispatches. It does not keep state, and")
-    print("  the user does not talk to the specialist directly.")
-    print("  A supervisor (see the subagent lesson) does keep state.")
-
-    # --- 5. the trade-off ------------------------------------------------------
-    print("\n== 5. the trade-off ==")
-    print("  A router costs one extra model call and gives you isolation.")
-    print("  A supervisor costs more turns but can chain specialists together.")
-
-
-if __name__ == "__main__":
-    main()
+print("label:", label)
+print("agent type:", type(chosen).__name__)
+print("answer:", answer)
+assert label == "billing"
+assert "5" in answer and "day" in answer.lower()
 ```
 
-```
-== 1. a classifier ==
-  How long do refunds take?                  -> billing
-  The app crashes when I upload a file       -> technical
-  Can I pay by invoice?                      -> billing
-
-== 2. two specialists ==
-  billing agent   -> CompiledStateGraph
-  technical agent -> CompiledStateGraph
-
-== 3. route ==
-  routed to -> billing
-  answer    -> Refunds are issued within **5 working days**.
-
-== 4. a router is one step, not a conversation ==
-  A router classifies and dispatches. It does not keep state, and
-  the user does not talk to the specialist directly.
-  A supervisor (see the subagent lesson) does keep state.
-
-== 5. the trade-off ==
-  A router costs one extra model call and gives you isolation.
-  A supervisor costs more turns but can chain specialists together.
-```
-
-### A router keeps no state
-
-The user does not talk to the specialist directly. The router classifies, dispatches, and returns. If the user has a follow-up, the router has to classify it again from scratch.
-
-**A supervisor is not a router.** A supervisor is a full agent that maintains conversation context and decides which subagents to call across multiple turns. A router is a single classification step.
+</details>
 
 ---
 
-## 4. Which one
+## 5. Which one
 
 | | Handoff | Subagent | Router |
 | --- | --- | --- | --- |
@@ -453,3 +405,12 @@ Multi-agent is worth the complexity when you have one of these:
 - **Different models** - one step genuinely needs a different model than another.
 
 If none of those apply, one agent with five tools beats two agents and a router.
+
+---
+
+## 6. What to take away
+
+- **A handoff is a tool that returns a `Command`** and updates state; a `@dynamic_prompt` middleware reads that state on the next turn.
+- **A subagent is another agent wrapped as a tool**; it starts with a clean context, so pass it everything it needs.
+- **A router is one classification step** with no conversation state; a supervisor is a full agent that keeps state.
+- **Try a single agent with the right tools first** — split into multiple agents only for context limits, team ownership, or genuinely different models.

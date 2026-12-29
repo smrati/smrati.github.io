@@ -1,7 +1,7 @@
 ---
 title: "LangChain: RAG"
 description: Putting retrieval and generation together - naive RAG, agentic RAG, and what each one costs
-date: 2026-12-02
+date: 2026-12-29
 sidebar:
   order: 12
 ---
@@ -10,7 +10,7 @@ sidebar:
 
 > **Audience:** Anyone who has put a retriever in front of a model and wants to know whether the arrangement is right.
 
-Part of the [LangChain course](/langchain/00-course-map/). Two scripts in `course/09_rag/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Each lesson starts with a short focus snippet** showing only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output below.
 
 Both patterns are the same pieces in a different order.
 
@@ -18,163 +18,207 @@ Both patterns are the same pieces in a different order.
 
 ## Table of Contents
 
-1. [Naive RAG](#1-naive-rag)
-2. [Agentic RAG](#2-agentic-rag)
-3. [Which one should you use](#3-which-one-should-you-use)
+1. [Setup](#1-setup)
+2. [Naive RAG](#2-naive-rag)
+3. [Agentic RAG](#3-agentic-rag)
+4. [Which one should you use](#4-which-one-should-you-use)
+5. [What to take away](#5-what-to-take-away)
 
 ---
 
-## 1. Naive RAG
+## 1. Setup
+
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key (both scripts call a model)
+
+### Install dependencies
+
+```bash
+uv init langchain-rag-demo
+cd langchain-rag-demo
+uv add python-dotenv langchain-openai langchain
+```
+
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every full script loads `.env` with `load_dotenv()` and builds the model the same way:
+
+```python
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
+
+This works with any OpenAI-compatible provider — change only the three `.env` values.
+
+:::note
+Model wording can vary between runs, especially in the agentic script where the number and order of tool calls is up to the model. The expected outputs below are from actual runs of the full scripts; each full script has `assert` lines for deterministic facts. Both full scripts also define the same tiny `TinyEmbeddings` helper and two mock `Document`s inline, so no external corpus or helper files are needed. Focus snippets assume the setup, store, retriever, prompt, model, and helpers defined in the full script for each section.
+:::
+
+---
+
+## 2. Naive RAG
 
 Retrieve the passages, put them in the prompt, ask the question. That is the entire pattern - four components, one expression.
 
-The script - `course/09_rag/00_rag_chain.py`:
-
-```bash
-uv run python course/09_rag/00_rag_chain.py
-```
+`01_rag_chain.py` — focus on the retrieve-then-generate chain (assumes `retriever`, `prompt`, `model`, and `itemgetter`/`StrOutputParser` from the full script):
 
 ```python
-"""Naive RAG: retrieve, then put the passages in the prompt.
-
-    uv run python course/09_rag/00_rag_chain.py
-"""
-
-from __future__ import annotations
-
-from operator import itemgetter
-
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import RunnablePassthrough
-from langchain_core.vectorstores import InMemoryVectorStore
-
-from _common import chat_model
-from _corpus import documents
-from _embeddings import KeywordEmbeddings
-
-
-def main() -> None:
-    corpus = documents()
-    texts = [document.page_content for document in corpus]
-    embeddings = KeywordEmbeddings(texts)
-    store = InMemoryVectorStore(embedding=embeddings)
-    store.add_documents(corpus)
-    retriever = store.as_retriever(search_kwargs={"k": 2})
-
-    model = chat_model()
-
-    # --- 1. the chain ---------------------------------------------------------
-    print("== 1. the chain ==")
-    prompt = ChatPromptTemplate.from_template(
-        "Answer the question using only the passages below.\n"
-        "If the passages do not contain the answer, say so.\n\n"
-        "{context}\n\n"
-        "Question: {question}"
-    )
-    chain = (
-        {
-            # The retriever wants a string, but the parallel step hands it
-            # the whole input. itemgetter pulls the question out first.
-            "context": itemgetter("question") | retriever,
-            "question": RunnablePassthrough(),
-        }
-        | prompt
-        | model
-        | StrOutputParser()
-    )
-    print("  type ->", type(chain).__name__)
-
-    # --- 2. ask it something the corpus can answer ----------------------------
-    print("\n== 2. a question the corpus can answer ==")
-    question = "How does water move around the Earth?"
-    print("  question:", question)
-    answer = chain.invoke({"question": question})
-    print("  answer  :", answer)
-
-    # --- 3. look at what the model was actually given -------------------------
-    print("\n== 3. look at what the model was actually given ==")
-    found = retriever.invoke(question)
-    prompt_value = prompt.invoke(
-        {
-            "context": found,
-            "question": question,
-        }
-    )
-    print(prompt_value.to_messages()[0].content[:400])
-    print("  The Document repr is in the prompt. The 'context' value is a")
-    print("  list of Document objects, and the template stringifies it -")
-    print("  so the model sees Document(id=..., metadata=..., page_content...)")
-    print("  rather than clean text. It works, but it is noise, and it costs")
-    print("  tokens.")
-
-    # --- 4. format the context yourself ----------------------------------------
-    print("\n== 4. format the context yourself ==")
-    formatted = "\n\n".join(
-        f"[{document.metadata['source']}]\n{document.page_content}"
-        for document in found
-    )
-    print(formatted[:300])
-    print("  The usual fix is to join the page contents yourself, and to")
-    print("  keep the source name so the model can cite it.")
-
-    # --- 5. ask it something the corpus cannot answer -------------------------
-    print("\n== 5. a question the corpus cannot answer ==")
-    question = "Who won the 1998 FIFA World Cup?"
-    answer = chain.invoke({"question": question})
-    print("  question:", question)
-    print("  answer  :", answer)
-    print("  The prompt told the model to say so when the passages do not")
-    print("  help. A retrieval system can only be as honest as its prompt.")
-
-    # --- 6. what it costs -----------------------------------------------------
-    print("\n== 6. what it costs ==")
-    print("  Every question costs a search plus a model call with the")
-    print("  passages in the prompt. Raising k raises the token bill.")
-
-
-if __name__ == "__main__":
-    main()
+chain = (
+    {
+        "context": itemgetter("question") | retriever,
+        "question": itemgetter("question"),
+    }
+    | prompt
+    | model
+    | StrOutputParser()
+)
+answer = chain.invoke({"question": "How does water move around the Earth?"})
+print(answer)
 ```
 
-```
-== 1. the chain ==
-  type -> RunnableSequence
+Expected output (`uv run 01_rag_chain.py`, final wording varies, full script below):
 
-== 2. a question the corpus can answer ==
-  question: How does water move around the Earth?
-  answer  : Water evaporates from oceans, lakes, and rivers, cools in the atmosphere, forms clouds, and falls back to Earth as rain, snow, or hail.
-
-== 3. look at what the model was actually given ==
-Answer the question using only the passages below.
-If the passages do not contain the answer, say so.
-
-[Document(id='f9b6d9b0-d9b2-461c-ba78-fcc948750831', metadata={'source': 'geography/water-cycle', 'topic': 'water cycle'}, page_content='The water cycle describes how water moves around the Earth. Water evaporates from oceans, lakes and rivers, cools in the atmosphere, forms clouds, and falls bac
-  The Document repr is in the prompt. The 'context' value is a
-  list of Document objects, and the template stringifies it -
-  so the model sees Document(id=..., metadata=..., page_content...)
-  rather than clean text. It works, but it is noise, and it costs
-  tokens.
-
-== 4. format the context yourself ==
+```text
+chain type: RunnableSequence
+question: How does water move around the Earth?
+answer: Water evaporates, forms clouds, and falls as rain.
+Document repr in prompt: True
+formatted context:
 [geography/water-cycle]
-The water cycle describes how water moves around the Earth. Water evaporates from oceans, lakes and rivers, cools in the atmosphere, forms clouds, and falls back as rain, snow or hail.
+Water evaporates, forms clouds, and falls as rain.
 
 [science/minerals]
-Quartz is the most common mineral in the Earth's crust. It is a hard cr
-  The usual fix is to join the page contents yourself, and to
-  keep the source name so the model can cite it.
-
-== 5. a question the corpus cannot answer ==
-  question: Who won the 1998 FIFA World Cup?
-  answer  : The passages do not contain the answer.
-  The prompt told the model to say so when the passages do not
-  help. A retrieval system can only be as honest as its prompt.
-
-== 6. what it costs ==
-  Every question costs a search plus a model call with the
-  passages in the prompt. Raising k raises the token bill.
+Quartz is a hard mineral found in rocks.
+unanswerable question: Who won the 1998 FIFA World Cup?
+unanswerable answer: The passages do not contain the answer.
 ```
+
+What to notice:
+
+- `itemgetter("question") | retriever` pulls the question string out before retrieval; the same extractor supplies the question to the prompt. The chain is a `RunnableSequence`: dict → prompt → model → parser.
+- **The `Document` repr is in the prompt.** The `context` value is a list of `Document` objects, and `ChatPromptTemplate` stringifies it — so the model sees `Document(id=..., metadata=..., page_content=...)` rather than clean text. It works, because the text is in there, but it is noise and costs tokens. The usual fix is to join the page contents yourself and keep the source name so the model can cite it.
+- **The prompt says what to do when the passages do not help.** That sentence is doing real work — it is what makes the unanswerable question produce "The passages do not contain the answer." rather than a confident guess from the model's memory. With RAG, "I don't know" is a feature you have to ask for.
+- **What it costs:** every question costs a search plus a model call with the passages in the prompt. Raising `k` raises the token bill.
+
+<details>
+<summary>Full runnable script: <code>01_rag_chain.py</code></summary>
+
+```python
+import math
+import os
+import re
+from operator import itemgetter
+
+from dotenv import load_dotenv
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_openai import ChatOpenAI
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+
+class TinyEmbeddings(Embeddings):
+    WORDS = ["water", "cycle", "clouds", "rain", "quartz", "mineral"]
+
+    def _vector(self, text: str) -> list[float]:
+        words = re.findall(r"[a-z]+", text.lower())
+        values = [float(words.count(word)) for word in self.WORDS]
+        values.append(1.0 if sum(values) == 0 else 0.0)
+        length = math.sqrt(sum(value * value for value in values))
+        return [value / length for value in values]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._vector(text)
+
+
+DOCS = [
+    Document(
+        page_content="Water evaporates, forms clouds, and falls as rain.",
+        metadata={"source": "geography/water-cycle"},
+    ),
+    Document(
+        page_content="Quartz is a hard mineral found in rocks.",
+        metadata={"source": "science/minerals"},
+    ),
+]
+
+store = InMemoryVectorStore(embedding=TinyEmbeddings())
+store.add_documents(DOCS)
+retriever = store.as_retriever(search_kwargs={"k": 2})
+
+prompt = ChatPromptTemplate.from_template(
+    "Answer using only the passages below. If they do not contain the answer, say so.\n\n"
+    "{context}\n\nQuestion: {question}"
+)
+chain = (
+    {
+        "context": itemgetter("question") | retriever,
+        "question": itemgetter("question"),
+    }
+    | prompt
+    | model
+    | StrOutputParser()
+)
+
+print("chain type:", type(chain).__name__)
+
+question = "How does water move around the Earth?"
+answer = chain.invoke({"question": question})
+print("question:", question)
+print("answer:", answer)
+
+found = retriever.invoke(question)
+rendered = prompt.invoke({"context": found, "question": question}).to_string()
+print("Document repr in prompt:", "Document(" in rendered)
+
+formatted = "\n\n".join(
+    f"[{document.metadata['source']}]\n{document.page_content}" for document in found
+)
+print("formatted context:")
+print(formatted)
+
+unanswerable = "Who won the 1998 FIFA World Cup?"
+refusal = chain.invoke({"question": unanswerable})
+print("unanswerable question:", unanswerable)
+print("unanswerable answer:", refusal)
+
+assert "Document(" in rendered
+assert "[geography/water-cycle]" in formatted
+assert "water" in answer.lower() or "rain" in answer.lower() or "evaporat" in answer.lower()
+assert len(refusal.strip()) > 0
+```
+
+</details>
 
 ### What the model was actually given
 
@@ -200,145 +244,151 @@ Every question costs a search plus a model call with the passages in the prompt.
 
 ---
 
-## 2. Agentic RAG
+## 3. Agentic RAG
 
 The same retrieval, but the search becomes a tool and the model decides whether to use it.
 
-The script - `course/09_rag/01_rag_agent.py`:
-
-```bash
-uv run python course/09_rag/01_rag_agent.py
-```
+`02_rag_agent.py` — focus on giving the search tool to a capped agent (assumes `search_passages` tool, `model`, `create_agent`, and `ToolCallLimitMiddleware` from the full script):
 
 ```python
-"""Agentic RAG: let the model decide whether to search at all.
+agent = create_agent(
+    model=model,
+    tools=[search_passages],
+    system_prompt=(
+        "Search the passages once if they could help. Then answer. "
+        "If the passages do not contain the answer, say so plainly."
+    ),
+    middleware=[ToolCallLimitMiddleware(thread_limit=2)],
+)
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "How does water move around the Earth?"}]}
+)
+print(result["messages"][-1].text)
+```
 
-    uv run python course/09_rag/01_rag_agent.py
-"""
+Expected output (`uv run 02_rag_agent.py`, wording and tool-call flow vary, full script below):
 
-from __future__ import annotations
+```text
+tool name: search_passages
+tool description: Search the reference passages for passages relevant to a question.
+answerable flow: ['human', 'ai', 'tool', 'tool', 'ai']
+answerable answer: The reference passages give a brief answer, so here's what they support — plus a note on what they don't cover. **What the passages say:** In the water cycle, w
+unanswerable flow: ['human', 'ai', 'tool', 'tool', 'ai']
+unanswerable answer: The passages don't contain the answer — they're about quartz and the water cycle, with nothing about Bob or any employee numbers.
+```
 
+What to notice:
+
+- The search logic is wrapped in a `@tool`; the model sees its name, docstring/description, and `query: str` schema, then decides whether to call it.
+- The message flow shows the agent loop: human → AI requests the tool → `ToolMessage` with passages → final AI answer. The model may call the tool more than once, so the exact flow varies between runs.
+- The system prompt tells the agent to search once if useful and to say so plainly when the passages do not contain the answer.
+- `ToolCallLimitMiddleware(thread_limit=2)` caps how many tool calls the agent can make. **An agent without limits will spend as much as it is allowed to spend.** Put a limit on before you put it in production.
+- You pay for the extra turns only when the model uses them; the cost is that the model may search more often than it needs to.
+
+<details>
+<summary>Full runnable script: <code>02_rag_agent.py</code></summary>
+
+```python
+import math
+import os
+import re
+
+from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain.agents.middleware import ToolCallLimitMiddleware
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_core.tools import tool
 from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_openai import ChatOpenAI
 
-from _common import chat_model
-from _corpus import documents
-from _embeddings import KeywordEmbeddings
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
-def main() -> None:
-    corpus = documents()
-    texts = [document.page_content for document in corpus]
-    embeddings = KeywordEmbeddings(texts)
-    store = InMemoryVectorStore(embedding=embeddings)
-    store.add_documents(corpus)
-    retriever = store.as_retriever(search_kwargs={"k": 2})
+class TinyEmbeddings(Embeddings):
+    WORDS = ["water", "cycle", "clouds", "rain", "quartz", "mineral"]
 
-    # --- 1. the search becomes a tool -----------------------------------------
-    print("== 1. the search becomes a tool ==")
+    def _vector(self, text: str) -> list[float]:
+        words = re.findall(r"[a-z]+", text.lower())
+        values = [float(words.count(word)) for word in self.WORDS]
+        values.append(1.0 if sum(values) == 0 else 0.0)
+        length = math.sqrt(sum(value * value for value in values))
+        return [value / length for value in values]
 
-    @tool
-    def search_passages(query: str) -> str:
-        """Search the reference passages for passages relevant to a question.
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._vector(text) for text in texts]
 
-        Call this once with a focused query. It returns the passages that
-        match, with their source names.
-        """
-        found = retriever.invoke(query)
-        if not found:
-            return "No passages found."
-        return "\n\n".join(
-            f"[{document.metadata['source']}]\n{document.page_content}"
-            for document in found
-        )
+    def embed_query(self, text: str) -> list[float]:
+        return self._vector(text)
 
-    print("  tool name ->", search_passages.name)
-    print("  tool desc ->", search_passages.description)
 
-    # --- 2. an agent that has that tool ---------------------------------------
-    print("\n== 2. an agent that has that tool ==")
-    from langchain.agents import create_agent
-    from langchain.agents.middleware import ToolCallLimitMiddleware
+DOCS = [
+    Document(
+        page_content="Water evaporates, forms clouds, and falls as rain.",
+        metadata={"source": "geography/water-cycle"},
+    ),
+    Document(
+        page_content="Quartz is a hard mineral found in rocks.",
+        metadata={"source": "science/minerals"},
+    ),
+]
 
-    agent = create_agent(
-        model=chat_model(),
-        tools=[search_passages],
-        system_prompt=(
-            "Search the passages once if they could help. Then answer. "
-            "If the passages do not contain the answer, say so plainly."
-        ),
-        # Without a cap, a confused agent can search a dozen times.
-        middleware=[ToolCallLimitMiddleware(thread_limit=2)],
+store = InMemoryVectorStore(embedding=TinyEmbeddings())
+store.add_documents(DOCS)
+retriever = store.as_retriever(search_kwargs={"k": 2})
+
+
+@tool
+def search_passages(query: str) -> str:
+    """Search the reference passages for passages relevant to a question."""
+    found = retriever.invoke(query)
+    if not found:
+        return "No passages found."
+    return "\n\n".join(
+        f"[{document.metadata['source']}]\n{document.page_content}"
+        for document in found
     )
 
-    # --- 3. a question the corpus can answer -----------------------------------
-    print("\n== 3. a question the corpus can answer ==")
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "How does water move around the Earth?"}]}
-    )
-    for message in result["messages"]:
-        print(f"   {message.type:10} {message.content[:90]!r}")
 
-    # --- 4. a question the corpus cannot answer --------------------------------
-    print("\n== 4. a question the corpus cannot answer ==")
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "What is Bob's employee number?"}]}
-    )
-    for message in result["messages"]:
-        print(f"   {message.type:10} {message.content[:90]!r}")
-    print("  The passages do not have it. A model with a good system prompt")
-    print("  should say so rather than invent a number.")
+print("tool name:", search_passages.name)
+print("tool description:", search_passages.description)
 
-    # --- 5. the difference -----------------------------------------------------
-    print("\n== 5. the difference ==")
-    print("  Naive RAG   : always search, always one model call.")
-    print("  Agentic RAG : the model decides whether to search, and can")
-    print("                search more than once with a better query.")
-    print("  You pay for the extra turns only when the model uses them.")
-    print("  The cost: the model may search more often than it needs to.")
-    print("  Middleware can cap that - see the middleware module.")
+agent = create_agent(
+    model=model,
+    tools=[search_passages],
+    system_prompt=(
+        "Search the passages once if they could help. Then answer. "
+        "If the passages do not contain the answer, say so plainly."
+    ),
+    middleware=[ToolCallLimitMiddleware(thread_limit=2)],
+)
 
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "How does water move around the Earth?"}]}
+)
+print("answerable flow:", [message.type for message in result["messages"]])
+answer = result["messages"][-1].text
+print("answerable answer:", " ".join(answer.split())[:160])
 
-if __name__ == "__main__":
-    main()
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is Bob's employee number?"}]}
+)
+print("unanswerable flow:", [message.type for message in result["messages"]])
+refusal = result["messages"][-1].text
+print("unanswerable answer:", " ".join(refusal.split())[:160])
+
+assert "water" in answer.lower() or "rain" in answer.lower() or "evaporat" in answer.lower()
+assert len(refusal.strip()) > 0
+assert len(result["messages"]) >= 2
 ```
 
-```
-== 1. the search becomes a tool ==
-  tool name -> search_passages
-  tool desc -> Search the reference passages for passages relevant to a question.
-
-Call this once with a focused query. It returns the passages that
-match, with their source names.
-
-== 2. an agent that has that tool ==
-
-== 3. a question the corpus can answer ==
-   human      'How does water move around the Earth?'
-   ai         ''
-   tool       '[geography/water-cycle]\nThe water cycle describes how water moves around the Earth. Water '
-   ai         "Water moves around the Earth through what scientists call the **water cycle**. Here's how "
-
-== 4. a question the corpus cannot answer ==
-   human      "What is Bob's employee number?"
-   ai         ''
-   tool       "[science/minerals]\nQuartz is the most common mineral in the Earth's crust. It is a hard cr"
-   ai         ''
-   tool       "[science/minerals]\nQuartz is the most common mineral in the Earth's crust. It is a hard cr"
-   ai         ''
-   tool       'Tool call limit exceeded. Do not make additional tool calls.'
-   ai         "The passages don't contain the answer — they're about quartz and metadata filters, with no"
-  The passages do not have it. A model with a good system prompt
-  should say so rather than invent a number.
-
-== 5. the difference ==
-  Naive RAG   : always search, always one model call.
-  Agentic RAG : the model decides whether to search, and can
-                search more than once with a better query.
-  You pay for the extra turns only when the model uses them.
-  The cost: the model may search more often than it needs to.
-  Middleware can cap that - see the middleware module.
-```
+</details>
 
 ### The cost problem is real
 
@@ -350,7 +400,7 @@ I left the agent uncapped at first, and on the unanswerable question it searched
 
 ---
 
-## 3. Which one should you use
+## 4. Which one should you use
 
 | | Naive RAG | Agentic RAG |
 | --- | --- | --- |
@@ -365,7 +415,7 @@ Move to agentic RAG when you can name a concrete problem it solves: questions th
 
 ---
 
-## What to take away
+## 5. What to take away
 
 - **Naive RAG is one expression:** a dict of inputs, a prompt, a model, a parser.
 - **Use `itemgetter("question") | retriever`** so the retriever gets a string.
