@@ -164,7 +164,8 @@ Each lesson has **two clearly separated layers**, so the concept stays visible w
 
 ## 6. Verification workflow
 
-1. Write each full runnable script as a temp script in the working demo project that has `.env` and the dependencies (e.g. `/Volumes/my_slow_dis/learning/manifold_agent_course`) and run it with `uv run`.
+1. Write each full runnable script as a temp script in the shared verification project `/Volumes/my_slow_dis/learning/manifold_agent_course` (it has `.env` and the course dependencies) and run it with `uv run` from that directory.
+   - If a required dependency is missing, do not silently install it or change the project's dependencies. Ask the user for approval to install the package, explaining which package is needed and why, and wait for their confirmation.
 2. Paste the real captured output into the tutorial.
 3. After writing the markdown, **extract the complete scripts from the `<details>` blocks in the final markdown** and re-run them to confirm they pass and match the expected outputs (a small regex extraction script works well). Focus snippets are explanatory excerpts and are not run standalone, though they should be syntactically valid Python.
 4. Delete temporary verification scripts.
