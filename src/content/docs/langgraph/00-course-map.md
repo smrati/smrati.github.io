@@ -1,6 +1,6 @@
 ---
 title: The LangGraph Course
-description: A hands-on course on LangGraph - nodes, edges, state, checkpoints, interrupts and subgraphs, with complete runnable scripts behind every lesson
+description: A hands-on course on LangGraph - nodes, edges, state, branching, loops, tools, memory, streaming, interrupts and subgraphs, with complete runnable scripts behind every lesson
 date: 2026-12-29
 sidebar:
   order: 1
@@ -55,8 +55,20 @@ Read [agents](/langchain/11-agents/) first. It defines the loop, the state and t
 | 2 | [The LangGraph API](/langgraph/15-langgraph/) | Nodes, edges, state, reducers, patterns |
 | 3 | [Persistence and human-in-the-loop](/langgraph/16-persistence-and-hitl/) | Checkpoints, interrupts, time travel |
 | 4 | [Subgraphs and the functional API](/langgraph/17-subgraphs-and-functional-api/) | Composing graphs |
+| 5 | [Conditional branching](/langgraph/19-conditional-branching/) | Routing functions, path maps, fallbacks, `Command` |
+| 6 | [Loops and control flow](/langgraph/20-loops-and-control-flow/) | Cycles, termination, recursion limits, retry and reflection loops |
+| 7 | [Tools in graphs](/langgraph/21-tools-in-graphs/) | `ToolNode`, tool loops, errors, parallel calls and approval |
+| 8 | [State management](/langgraph/22-state-management/) | Schemas, reducers, overwrites, private and runtime state |
+| 9 | [Memory](/langgraph/23-memory/) | Short-term threads, trimming, long-term `Store` |
+| 10 | [Streaming](/langgraph/24-streaming/) | Updates, values, messages and custom progress events |
+| 11 | [Parallelism and `Send`](/langgraph/25-parallelism-and-send/) | Fan-out, dynamic map-reduce and fan-in |
+| 12 | [Fault tolerance and retries](/langgraph/26-fault-tolerance-and-retries/) | Retry policies, fallback paths and failure handling |
+| 13 | [Advanced human-in-the-loop](/langgraph/27-advanced-hitl/) | Tool approval, editing, multiple interrupts and replay safety |
+| 14 | [Multi-agent patterns](/langgraph/28-multi-agent-langgraph/) | Supervisors, handoffs and team subgraphs |
+| 15 | [Observability and evaluation](/langgraph/29-observability-evaluation/) | Graph inspection, traces and evaluation |
+| 16 | [Deployment and production](/langgraph/30-deployment-production/) | Configuration, threads, streaming and production readiness |
 
-Four lessons, in this order. The first one is the walkthrough - it builds a graph from a single node up to a conversational agent, and it is the place to start. The second is the vocabulary, and it goes deeper on each of the ideas the walkthrough introduces: every later lesson assumes you know what a node and a reducer are.
+Seventeen lessons, in this order. The first one is the walkthrough - it builds a graph from a single node up to a conversational agent, and it is the place to start. The second is the vocabulary, and it goes deeper on each of the ideas the walkthrough introduces: every later lesson assumes you know what a node and a reducer are. Lessons 5 onward build the day-to-day agentic toolkit: control flow, tools, state, memory, streaming, parallelism, reliability, human approval, multi-agent patterns, observability and deployment.
 
 ---
 
@@ -70,7 +82,7 @@ uv run 01_state_graph.py
 uv run 01_interrupt.py
 ```
 
-Each lesson's Setup section lists the packages it needs (`langgraph`, plus `langgraph-checkpoint-sqlite` for persistence, and `langchain-openai` when a model is used). Scripts are complete - imports, tiny mock data, prints and assertions - with no hidden shared helpers.
+Each lesson's Setup section lists the packages it needs (`langgraph`, plus `langgraph-checkpoint-sqlite` for persistence, and `langchain-openai` when a model is used). Scripts are complete - imports, tiny mock data, prints and assertions - with no hidden shared helpers. Lessons without model calls note that no API key is needed; new tutorials are verified in the shared course project.
 
 Where a lesson quotes numbers, they are from one run on a given day, and the article says so. Non-deterministic output is called out in the expected-output caption.
 
