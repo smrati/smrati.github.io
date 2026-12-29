@@ -1,7 +1,7 @@
 ---
 title: "LangChain: Testing and evaluation"
 description: Asserting on values with a fake model, and scoring meaning with a judge - and knowing which one to reach for
-date: 2026-12-02
+date: 2026-12-29
 sidebar:
   order: 22
 ---
@@ -10,42 +10,111 @@ sidebar:
 
 > **Audience:** Anyone who has wanted to put a test around a chain.
 
-Part of the [LangChain course](/langchain/00-course-map/). Two scripts in `course/19_testing/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
+
+Most of your bugs are wiring bugs: a prompt variable renamed, a parser in the wrong place, a batch result out of order. A fake model catches those for free. For qualities that have no fixed expected string, you ask a model to grade the answer - an LLM as a judge.
 
 ---
 
 ## Table of Contents
 
-1. [Unit tests with a fake model](#1-unit-tests-with-a-fake-model)
-2. [LLM as a judge](#2-llm-as-a-judge)
-3. [Which one](#3-which-one)
+1. [Setup](#1-setup)
+2. [Unit tests with a fake model](#2-unit-tests-with-a-fake-model)
+3. [LLM as a judge](#3-llm-as-a-judge)
+4. [Which one](#4-which-one)
+5. [What to take away](#5-what-to-take-away)
 
 ---
 
-## 1. Unit tests with a fake model
+## 1. Setup
+
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key (not needed for section 2 — the fake-model tests make no network calls)
+
+### Install dependencies
+
+```bash
+uv init langchain-testing-demo
+cd langchain-testing-demo
+uv add python-dotenv langchain-openai langchain pytest
+```
+
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every full script that calls a model loads `.env` with `load_dotenv()` and builds the model the same way:
+
+```python
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
+
+This works with any OpenAI-compatible provider — change only the three `.env` values.
+
+:::note
+The fake-model tests are deterministic. A judge is a model call, so its wording can vary between runs even when the verdict is right. The expected outputs below are from actual runs of the full scripts; each full script has `assert` lines for deterministic verification. Focus snippets assume the shared `model` setup above and any imports shown in the full script.
+:::
+
+---
+
+## 2. Unit tests with a fake model
 
 `langchain-core` ships fake chat models. `FakeListChatModel` is the one you want - and note the module: it is `langchain_core.language_models.fake_chat_models`, not `...language_models.fake`. The `fake` module has the *LLM* fakes, not the chat ones.
 
-The script - `course/19_testing/00_unit_test.py`:
-
-```bash
-uv run python course/19_testing/00_unit_test.py
-```
+`00_unit_test.py` — focus on a chain with a deterministic fake model and plain `assert`s (assumes the imports from the full script):
 
 ```python
-"""Testing a chain without calling a model.
+fake_model = FakeListChatModel(responses=["Apple", "Banana", "Cherry"])
+prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
+chain = prompt | fake_model | StrOutputParser()
 
-    uv run python course/19_testing/00_unit_test.py
-"""
+assert chain.invoke({"colour": "red"}) == "Apple"
+assert chain.batch([{"colour": "red"}, {"colour": "yellow"}]) == ["Apple", "Banana"]
+```
 
-from __future__ import annotations
+Expected output (`uv run 00_unit_test.py`, no API key needed, full script below):
 
+```text
+passed: test_returns_the_text
+passed: test_batches_in_order
+passed: test_the_prompt_lists_its_variables
+all passed
+```
+
+What to notice:
+
+- `FakeListChatModel(responses=[...])` returns the listed strings in order - no API key, no network, no randomness.
+- `batch` returns results in the order you asked, so asserting on the list catches ordering/wiring bugs.
+- The tests are plain functions with `assert` in them, so `pytest` finds them (`uv run pytest 00_unit_test.py -v`) - and running the script directly runs them too.
+- The prompt template knows its input variables: `sorted(prompt.input_variables)` is a cheap check against a renamed variable.
+
+<details>
+<summary>Full runnable script: <code>00_unit_test.py</code></summary>
+
+```python
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
 
-def build_chain() -> object:
+def build_chain():
     """A chain with a fake model in place of a real one."""
     fake_model = FakeListChatModel(responses=["Apple", "Banana", "Cherry"])
     prompt = ChatPromptTemplate.from_template("Name one {colour} fruit, nothing else.")
@@ -54,15 +123,13 @@ def build_chain() -> object:
 
 def test_returns_the_text() -> None:
     """The parser gives back a string."""
-    chain = build_chain()
-    result = chain.invoke({"colour": "red"})
+    result = build_chain().invoke({"colour": "red"})
     assert result == "Apple", f"expected Apple, got {result!r}"
 
 
 def test_batches_in_order() -> None:
     """A batch returns the answers in the order you asked."""
-    chain = build_chain()
-    results = chain.batch([{"colour": "red"}, {"colour": "yellow"}])
+    results = build_chain().batch([{"colour": "red"}, {"colour": "yellow"}])
     assert results == ["Apple", "Banana"], f"got {results!r}"
 
 
@@ -72,173 +139,112 @@ def test_the_prompt_lists_its_variables() -> None:
     assert sorted(prompt.input_variables) == ["colour"]
 
 
-def main() -> None:
-    print("== the tests ==")
-    print("  test_returns_the_text")
-    test_returns_the_text()
-    print("  test_batches_in_order")
-    test_batches_in_order()
-    print("  test_the_prompt_lists_its_variables")
-    test_the_prompt_lists_its_variables()
-    print()
-    print("  all passed")
-    print()
-    print("  Run them with:")
-    print("    uv run pytest course/19_testing/00_unit_test.py -v")
-
-
 if __name__ == "__main__":
-    main()
+    tests = [
+        test_returns_the_text,
+        test_batches_in_order,
+        test_the_prompt_lists_its_variables,
+    ]
+    for test in tests:
+        test()
+        print("passed:", test.__name__)
+    print("all passed")
 ```
 
-```
-== the tests ==
-  test_returns_the_text
-  test_batches_in_order
-  test_the_prompt_lists_its_variables
-
-  all passed
-
-  Run them with:
-    uv run pytest course/19_testing/00_unit_test.py -v
-```
-
-The tests are plain functions with `assert` in them, so `pytest` finds them - and running the script directly runs them too, which is a cheap way to check they still pass.
+</details>
 
 ---
 
-## 2. LLM as a judge
+## 3. LLM as a judge
 
 You ask a model whether an answer is good. It is the same model call you would make in production, used as a test.
 
-The script - `course/19_testing/01_judge.py`:
-
-```bash
-uv run python course/19_testing/01_judge.py
-```
+`01_judge.py` — focus on the judge prompt and the one-word verdict (assumes `model`, `ChatPromptTemplate`, and `StrOutputParser` from the full script):
 
 ```python
-"""LLM as a judge: scoring an answer with another model call.
+JUDGE_PROMPT = ChatPromptTemplate.from_template(
+    "Question: {question}\nReference: {reference}\nCandidate: {candidate}\n"
+    "Reply with exactly one word: CORRECT or INCORRECT."
+)
 
-    uv run python course/19_testing/01_judge.py
-"""
 
-from __future__ import annotations
+def judge(question: str, reference: str, candidate: str) -> str:
+    chain = JUDGE_PROMPT | model | StrOutputParser()
+    verdict = chain.invoke(
+        {"question": question, "reference": reference, "candidate": candidate}
+    )
+    return verdict.strip().upper()
+```
 
+Expected output (`uv run 01_judge.py`, full script below — model wording can vary, but the verdicts should be `CORRECT` then `INCORRECT`):
+
+```text
+correct answer -> CORRECT
+wrong answer -> INCORRECT
+verdicts parsed -> True
+```
+
+What to notice:
+
+- A judge is just another prompt + model + parser chain; here it returns one word so parsing is trivial.
+- **Give it a reference.** A judge with a reference answer is much more reliable than one without.
+- **Force one word.** `Reply with exactly one word` removes the parsing problem; `.strip().upper()` handles stray whitespace/case.
+- **A judge is not a proof.** It is a model, so it has its own error rate, and it can be talked into a wrong verdict by a persuasive answer. Treat a judge score as a signal, not a verdict - and run it more than once (or use a majority vote) if the decision matters.
+- A judge is expensive compared with a unit test, and noisier. Use it where there is no fixed expected string: tone, helpfulness, or whether an answer is grounded in retrieved passages. For everything else, **assert on the value**.
+
+<details>
+<summary>Full runnable script: <code>01_judge.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
 
-from _common import chat_model
+load_dotenv()
 
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 JUDGE_PROMPT = ChatPromptTemplate.from_template(
-    "You are grading an answer.\n"
-    "Question: {question}\n"
-    "Reference answer: {reference}\n"
-    "Candidate answer: {candidate}\n\n"
+    "Question: {question}\nReference: {reference}\nCandidate: {candidate}\n"
     "Reply with exactly one word: CORRECT or INCORRECT."
 )
 
 
 def judge(question: str, reference: str, candidate: str) -> str:
     """Ask the model to grade an answer."""
-    chain = JUDGE_PROMPT | chat_model() | StrOutputParser()
+    chain = JUDGE_PROMPT | model | StrOutputParser()
     verdict = chain.invoke(
-        {
-            "question": question,
-            "reference": reference,
-            "candidate": candidate,
-        }
+        {"question": question, "reference": reference, "candidate": candidate}
     )
     return verdict.strip().upper()
 
 
-def main() -> None:
-    # --- 1. what a judge is ------------------------------------------------------
-    print("== 1. what a judge is ==")
-    print("  You ask a model whether an answer is good. It is the same")
-    print("  model call you would make in production, used as a test.")
+correct = judge(
+    "What is the capital of France?", "Paris", "The capital of France is Paris."
+)
+wrong = judge(
+    "What is the capital of France?", "Paris", "The capital of France is Lyon."
+)
+print("correct answer ->", correct)
+print("wrong answer ->", wrong)
+print("verdicts parsed ->", correct in {"CORRECT", "INCORRECT"} and wrong in {"CORRECT", "INCORRECT"})
 
-    # --- 2. a correct answer ------------------------------------------------------
-    print("\n== 2. a correct answer ==")
-    print("  ", judge(
-        "What is the capital of France?",
-        "Paris",
-        "The capital of France is Paris.",
-    ))
-
-    # --- 3. a wrong answer ----------------------------------------------------------
-    print("\n== 3. a wrong answer ==")
-    print("  ", judge(
-        "What is the capital of France?",
-        "Paris",
-        "The capital of France is Lyon.",
-    ))
-
-    # --- 4. a judge is not a proof ---------------------------------------------------
-    print("\n== 4. a judge is not a proof ==")
-    print("  The judge is a model, so it has its own error rate, and it can")
-    print("  be talked into a wrong verdict by a persuasive answer.")
-    print("  Treat a judge score as a signal, not a verdict.")
-
-    # --- 5. where it fits -----------------------------------------------------------
-    print("\n== 5. where it fits ==")
-    print("  A judge is expensive compared with a unit test, and noisier.")
-    print("  Use it where there is no fixed expected string: tone, helpfulness,")
-    print("  whether an answer is grounded in the passages.")
-    print("  For everything else, assert on the value.")
-
-
-if __name__ == "__main__":
-    main()
+assert correct == "CORRECT"
+assert wrong == "INCORRECT"
 ```
 
-```
-== 1. what a judge is ==
-  You ask a model whether an answer is good. It is the same
-  model call you would make in production, used as a test.
-
-== 2. a correct answer ==
-   CORRECT
-
-== 3. a wrong answer ==
-   INCORRECT
-
-== 4. a judge is not a proof ==
-  The judge is a model, so it has its own error rate, and it can
-  be talked into a wrong verdict by a persuasive answer.
-  Treat a judge score as a signal, not a verdict.
-
-== 5. where it fits ==
-  A judge is expensive compared with a unit test, and noisier.
-  Use it where there is no fixed expected string: tone, helpfulness,
-  whether an answer is grounded in the passages.
-  For everything else, assert on the value.
-```
-
-### A judge is not a proof
-
-The judge is a model, so it has its own error rate, and it can be talked into a wrong verdict by a persuasive answer. **Treat a judge score as a signal, not a verdict.**
-
-A few things that make it better:
-
-- **Give it a reference.** A judge with a reference answer is much more reliable than one without.
-- **Force one word.** `Reply with exactly one word` removes the parsing problem.
-- **Run it more than once** if the decision matters. Three runs and a majority vote beats one run.
-
-### Where it fits
-
-A judge is expensive compared with a unit test, and noisier. Use it where there is no fixed expected string:
-
-- tone and helpfulness,
-- whether an answer is grounded in the retrieved passages,
-- whether a summary preserved the important parts.
-
-For everything else, **assert on the value**.
+</details>
 
 ---
 
-## 3. Which one
+## 4. Which one
 
 | | Unit test | Judge |
 | --- | --- | --- |
@@ -258,7 +264,7 @@ A golden-case integration test is the one people skip and the one that catches "
 
 ---
 
-## What to take away
+## 5. What to take away
 
 - **`FakeListChatModel` is in `langchain_core.language_models.fake_chat_models`.** The `fake` module has the LLM fakes.
 - **Fake-model tests are free and catch the wiring bugs,** which are most of the bugs.

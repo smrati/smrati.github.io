@@ -1,7 +1,7 @@
 ---
 title: The LangGraph Course
-description: A hands-on course on LangGraph - nodes, edges, state, checkpoints, interrupts and subgraphs, with the code behind every number
-date: 2026-12-06
+description: A hands-on course on LangGraph - nodes, edges, state, checkpoints, interrupts and subgraphs, with complete runnable scripts behind every lesson
+date: 2026-12-29
 sidebar:
   order: 1
 ---
@@ -62,39 +62,28 @@ Four lessons, in this order. The first one is the walkthrough - it builds a grap
 
 ## 3. Running the labs
 
-The scripts live next to the LangChain ones, in the learning repository:
-
-```
-course/
-  18_core_workflow/ -> lesson 1
-  15_graph/          -> lesson 2
-  16_persistence/    -> lesson 3
-  17_subgraphs/      -> lesson 4
-```
-
-Each script is self-contained and prints numbered sections, so running it teaches the lesson without you having to read the article first:
+Each lesson is self-contained. It shows a short **focus snippet** for the concept, the expected output from an actual run, and a collapsible **Full runnable script** containing the complete program. Copy the full script into a new file and run it:
 
 ```bash
-uv run python course/18_core_workflow/01_sequence.py
-uv run python course/15_graph/00_state_graph.py
-uv run python course/16_persistence/01_interrupt.py
+uv run 01_sequence.py
+uv run 01_state_graph.py
+uv run 01_interrupt.py
 ```
 
-**Every lesson shows the whole script**, with the command to run it printed above the code block, and the real output of that run printed below it. Copy one block into a file and you have a working program - there is nothing to assemble from a second block.
+Each lesson's Setup section lists the packages it needs (`langgraph`, plus `langgraph-checkpoint-sqlite` for persistence, and `langchain-openai` when a model is used). Scripts are complete - imports, tiny mock data, prints and assertions - with no hidden shared helpers.
 
-Where a lesson quotes numbers, they are from one run on a given day, and the article says so.
+Where a lesson quotes numbers, they are from one run on a given day, and the article says so. Non-deterministic output is called out in the expected-output caption.
 
 ---
 
 ## 4. The rules the labs follow
 
-The same three rules as the LangChain course, and they are worth repeating because they are what make the articles trustworthy:
+The same rules as the LangChain course:
 
-- **Credentials never appear in source.** The model factory reads the environment.
+- **Credentials never appear in source.** Scripts that call a model read the endpoint settings from `.env`; only the placeholder appears in tutorials.
+- **Complete scripts, no shared helpers.** Each full script includes its own imports, setup, tiny mock data and assertions.
 - **Errors teach.** Where a script expects a failure, it catches the specific exception and says what it means.
-- **The script is the source of truth.** Every code block in these articles came from a file you can run. If an article and the script ever disagree, the script is right.
-
-That last rule is why a lesson shows the whole script rather than a fragment of it. The article and the script are the same text, so they cannot drift apart.
+- **The script is the source of truth.** Every full script is extracted from its article and re-run during verification. Focus snippets are excerpts of the same script, so the article and the runnable code cannot drift apart.
 
 ---
 

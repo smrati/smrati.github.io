@@ -1,7 +1,7 @@
 ---
 title: "LangChain: Middleware"
 description: The harness around the agent loop - the hooks, the middleware that ships with LangChain, and writing your own
-date: 2026-12-02
+date: 2026-12-29
 sidebar:
   order: 15
 ---
@@ -10,7 +10,7 @@ sidebar:
 
 > **Audience:** Anyone who wants to control an agent without rewriting it.
 
-Part of the [LangChain course](/langchain/00-course-map/). Three scripts in `course/12_middleware/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it.
+Part of the [LangChain course](/langchain/00-course-map/). **Each lesson starts with a short focus snippet** showing only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
 Middleware is the answer to "how do I add a limit, a log, a retry or a guardrail to the loop without touching the loop".
 
@@ -18,13 +18,63 @@ Middleware is the answer to "how do I add a limit, a log, a retry or a guardrail
 
 ## Table of Contents
 
-1. [The hooks](#1-the-hooks)
-2. [What ships with LangChain](#2-what-ships-with-langchain)
-3. [Writing your own](#3-writing-your-own)
+1. [Setup](#1-setup)
+2. [The hooks](#2-the-hooks)
+3. [What ships with LangChain](#3-what-ships-with-langchain)
+4. [Writing your own](#4-writing-your-own)
+5. [What to take away](#5-what-to-take-away)
 
 ---
 
-## 1. The hooks
+## 1. Setup
+
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- An OpenAI-compatible API endpoint and API key (used in every section of this tutorial)
+
+### Install dependencies
+
+```bash
+uv init langchain-middleware-demo
+cd langchain-middleware-demo
+uv add python-dotenv langchain-openai langchain
+```
+
+### Create `.env`
+
+Create a `.env` file in the project root and replace the values with your provider's details:
+
+```bash
+LAB_LLM_BASE_URL=https://api.minimax.io/v1
+LAB_LLM_API_KEY=your-key-here
+LAB_LLM_MODEL=MiniMax-M3.1-Flash
+```
+
+:::caution
+Never commit `.env` to git — add it to `.gitignore` and keep your real key out of code and tutorials.
+:::
+
+Every full script that calls a model loads `.env` with `load_dotenv()` and builds the model the same way:
+
+```python
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+```
+
+This works with any OpenAI-compatible provider — change only the three `.env` values.
+
+:::note
+Model wording in final answers can vary between runs, and the list of built-in middleware can change between LangChain versions. The expected outputs below are from actual runs of the full scripts; each full script has `assert` lines for deterministic verification. Focus snippets assume the shared `model` setup above and any helpers defined in the full script.
+:::
+
+---
+
+## 2. The hooks
 
 Middleware is everything around the agent loop: the prompt, the tools, and anything that shapes the model's behaviour.
 
@@ -39,25 +89,60 @@ Middleware is everything around the agent loop: the prompt, the tools, and anyth
 
 `before_model` and `after_model` are the two you will use most.
 
-The script - `course/12_middleware/00_hooks.py`:
-
-```bash
-uv run python course/12_middleware/00_hooks.py
-```
+`00_hooks.py` — focus on the two hooks that fire around each model call:
 
 ```python
-"""Middleware hooks: watching and changing the agent as it runs.
+@before_model
+def log_before(state, runtime):
+    print("before_model: messages =", len(state["messages"]))
+    return None
 
-    uv run python course/12_middleware/00_hooks.py
-"""
+@after_model
+def log_after(state, runtime):
+    last = state["messages"][-1]
+    calls = len(getattr(last, "tool_calls", []))
+    print("after_model:", type(last).__name__, "tool_calls =", calls)
+    return None
 
-from __future__ import annotations
+agent = create_agent(model=model, tools=[get_weather], middleware=[log_before, log_after])
+```
 
+Expected output (`uv run 00_hooks.py`, final wording varies, full script below):
+
+```text
+before_model: messages = 1
+after_model: AIMessage tool_calls = 1
+before_model: messages = 3
+after_model: AIMessage tool_calls = 0
+final: The weather in Paris is currently **22°C and sunny** — pleasant conditions for being outdoors.
+```
+
+What to notice:
+
+- **Two model calls, two pairs of hooks.** The first model call asks for a tool, the tool runs, and the second call produces the answer.
+- The second `before_model` sees three messages: the human message, the AI message with the tool call, and the tool result.
+- Returning `None` from a hook means "change nothing".
+- The hooks fire in order: `before_model` → model → `after_model` → (tool) → `before_model` → ... Each model call gets its own pair.
+
+<details>
+<summary>Full runnable script: <code>00_hooks.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.middleware import after_model, before_model
 from langchain.tools import tool
+from langchain_openai import ChatOpenAI
 
-from _common import chat_model
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
 @tool
@@ -67,314 +152,120 @@ def get_weather(city: str) -> str:
 
 
 @before_model
-def count_before(state, runtime):
-    """Runs before every model call."""
-    print("   [before_model] messages in state ->", len(state["messages"]))
+def log_before(state, runtime):
+    print("before_model: messages =", len(state["messages"]))
     return None
 
 
 @after_model
-def count_after(state, runtime):
-    """Runs after every model call."""
+def log_after(state, runtime):
     last = state["messages"][-1]
-    calls = getattr(last, "tool_calls", [])
-    print(f"   [after_model]  last message type -> {type(last).__name__}")
-    print(f"   [after_model]  tool calls -> {[call['name'] for call in calls]}")
+    calls = len(getattr(last, "tool_calls", []))
+    print("after_model:", type(last).__name__, "tool_calls =", calls)
     return None
 
 
-def main() -> None:
-    # --- 1. what middleware is ------------------------------------------------
-    print("== 1. what middleware is ==")
-    print("  Middleware is the harness around the agent loop. It can:")
-    print("    - observe what the agent does")
-    print("    - change the prompt before a model call")
-    print("    - change or refuse a model response")
-    print("    - add retries, limits, guardrails, logging")
-
-    # --- 2. the hooks ----------------------------------------------------------
-    print("\n== 2. the hooks ==")
-    print("  before_agent   once, before the loop starts")
-    print("  before_model   before every model call")
-    print("  after_model    after every model call")
-    print("  after_agent    once, after the loop ends")
-    print("  wrap_model_call  around the model call itself")
-
-    # --- 3. watch an agent run -------------------------------------------------
-    print("\n== 3. watch an agent run ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[count_before, count_after],
-    )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "What is the weather in Paris?"}]}
-    )
-    print("  final ->", result["messages"][-1].content[:90])
-
-    # --- 4. the hooks fire in order --------------------------------------------
-    print("\n== 4. the hooks fire in order ==")
-    print("  before_model -> model -> after_model -> (tool) -> before_model -> ...")
-    print("  Each model call gets its own pair. A loop that calls the model")
-    print("  three times fires before_model three times.")
-
-
-if __name__ == "__main__":
-    main()
-```
-
-```
-== 1. what middleware is ==
-  Middleware is the harness around the agent loop. It can:
-    - observe what the agent does
-    - change the prompt before a model call
-    - change or refuse a model response
-    - add retries, limits, guardrails, logging
-
-== 2. the hooks ==
-  before_agent   once, before the loop starts
-  before_model   before every model call
-  after_model    after every model call
-  after_agent    once, after the loop ends
-  wrap_model_call  around the model call itself
-
-== 3. watch an agent run ==
-   [before_model] messages in state -> 1
-   [after_model]  last message type -> AIMessage
-   [after_model]  tool calls -> ['get_weather']
-   [before_model] messages in state -> 3
-   [after_model]  last message type -> AIMessage
-   [after_model]  tool calls -> []
-  final -> The weather in Paris is currently **22°C and sunny** ☀️
-
-A pleasant day — sounds perfect f
-
-== 4. the hooks fire in order ==
-  before_model -> model -> after_model -> (tool) -> before_model -> ...
-  Each model call gets its own pair. A loop that calls the model
-  three times fires before_model three times.
-```
-
-### Watch an agent run
-
-Read that carefully. **Two model calls, two pairs of hooks.** The first model call asked for a tool, the tool ran, and the second model call produced the answer.
-
-The hook sees the state *after* the previous step: the second `before_model` sees three messages, because the human message, the AI message with the tool call, and the tool result are all there.
-
-Returning `None` from a hook means "change nothing".
-
----
-
-## 2. What ships with LangChain
-
-The script - `course/12_middleware/01_builtin.py`:
-
-```bash
-uv run python course/12_middleware/01_builtin.py
-```
-
-```python
-"""The middleware that ships with LangChain.
-
-    uv run python course/12_middleware/01_builtin.py
-"""
-
-from __future__ import annotations
-
-from langchain.agents import create_agent
-from langchain.agents.middleware import (
-    ModelCallLimitMiddleware,
-    ModelFallbackMiddleware,
-    SummarizationMiddleware,
-    ToolCallLimitMiddleware,
+agent = create_agent(
+    model=model,
+    tools=[get_weather],
+    middleware=[log_before, log_after],
 )
-from langchain.tools import tool
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}]}
+)
 
-from _common import chat_model
-
-
-@tool
-def get_weather(city: str) -> str:
-    """Get the current weather for a city."""
-    return f"It is 22C and sunny in {city}."
-
-
-def main() -> None:
-    # --- 1. what is in the box ------------------------------------------------
-    print("== 1. what is in the box ==")
-    from langchain.agents import middleware as mw
-
-    built_in = [
-        name
-        for name in dir(mw)
-        if name.endswith("Middleware")
-    ]
-    for name in sorted(built_in):
-        print("  ", name)
-
-    # --- 2. capping the model calls -------------------------------------------
-    print("\n== 2. capping the model calls ==")
-    print("  ModelCallLimitMiddleware stops an agent that is going round")
-    print("  in circles. It is the cheapest safety net there is.")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[ModelCallLimitMiddleware(thread_limit=3, exit_behavior="end")],
-    )
-    print("  thread_limit=3, exit_behavior='end'")
-
-    # --- 3. capping the tool calls ---------------------------------------------
-    print("\n== 3. capping the tool calls ==")
-    print("  ToolCallLimitMiddleware stops the model from calling the same")
-    print("  tool over and over.")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[ToolCallLimitMiddleware(thread_limit=2, exit_behavior="end")],
-    )
-    print("  thread_limit=2")
-
-    # --- 4. summarising a long conversation -----------------------------------
-    print("\n== 4. summarising a long conversation ==")
-    print("  SummarizationMiddleware replaces old messages with a summary")
-    print("  once the history gets long. It needs a model to do it:")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[
-            SummarizationMiddleware(
-                model=chat_model(),
-                trigger=("tokens", 100),
-                keep=("messages", 2),
-            )
-        ],
-    )
-    print("  trigger at 100 tokens, keeping the last 2 messages")
-    print("  (both are (kind, value) tuples - keep=('messages', 2))")
-
-    # --- 5. falling back to another model --------------------------------------
-    print("\n== 5. falling back to another model ==")
-    print("  ModelFallbackMiddleware tries a second model when the first")
-    print("  one fails. It is the agent-level version of with_fallbacks.")
-    print("  The models you pass are the FALLBACKS - the agent keeps its own")
-    print("  model as the primary.")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[ModelFallbackMiddleware(chat_model())],
-    )
-    print("  configured with one fallback model")
-
-    # --- 6. all of them at once -----------------------------------------------
-    print("\n== 6. all of them at once ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[
-            ModelCallLimitMiddleware(thread_limit=5, exit_behavior="end"),
-            ToolCallLimitMiddleware(thread_limit=3, exit_behavior="end"),
-        ],
-    )
-    print("  Middleware is just a list. Order is the order they wrap the call.")
-
-
-if __name__ == "__main__":
-    main()
+final = result["messages"][-1].text
+print("final:", final)
+assert len(result["messages"]) == 4
+assert "22" in final and "Paris" in final
 ```
 
-```
-== 1. what is in the box ==
-   AgentMiddleware
-   AutoModeMiddleware
-   ContextEditingMiddleware
-   FilesystemFileSearchMiddleware
-   HumanInTheLoopMiddleware
-   LLMToolSelectorMiddleware
-   ModelCallLimitMiddleware
-   ModelFallbackMiddleware
-   ModelRefusalMiddleware
-   ModelRetryMiddleware
-   ModelRouterMiddleware
-   PIIMiddleware
-   ProviderToolSearchMiddleware
-   ShellToolMiddleware
-   SummarizationMiddleware
-   TodoListMiddleware
-   ToolCallLimitMiddleware
-   ToolErrorMiddleware
-   ToolRetryMiddleware
-
-== 2. capping the model calls ==
-  ModelCallLimitMiddleware stops an agent that is going round
-  in circles. It is the cheapest safety net there is.
-  thread_limit=3, exit_behavior='end'
-
-== 3. capping the tool calls ==
-  ToolCallLimitMiddleware stops the model from calling the same
-  tool over and over.
-  thread_limit=2
-
-== 4. summarising a long conversation ==
-  SummarizationMiddleware replaces old messages with a summary
-  once the history gets long. It needs a model to do it:
-  trigger at 100 tokens, keeping the last 2 messages
-  (both are (kind, value) tuples - keep=('messages', 2))
-
-== 5. falling back to another model ==
-  ModelFallbackMiddleware tries a second model when the first
-  one fails. It is the agent-level version of with_fallbacks.
-  The models you pass are the FALLBACKS - the agent keeps its own
-  model as the primary.
-  configured with one fallback model
-
-== 6. all of them at once ==
-  Middleware is just a list. Order is the order they wrap the call.
-```
-
-### Capping the model calls
-
-This stops an agent that is going round in circles. It is the cheapest safety net there is.
-
-### Capping the tool calls
-
-This stops the model from calling the same tool over and over. In the [RAG lesson](/langchain/09-rag/) an uncapped agent made twelve searches for one question.
-
-### Summarising a long conversation
-
-`SummarizationMiddleware` replaces old messages with a summary once the history gets long. It needs a model to do it, and both `trigger` and `keep` are **`(kind, value)` tuples**, not dicts.
-
-### Falling back to another model
-
-The models you pass are the **fallbacks**. The agent keeps its own model as the primary and tries it first; the middleware's models are tried in order after it fails. That is why the first parameter is called `first_model` and reads like the primary - it is the first *fallback*.
-
-### All of them at once
-
-Middleware is just a list, and the order is the order they wrap the call.
+</details>
 
 ---
 
-## 3. Writing your own
+## 3. What ships with LangChain
 
-The script - `course/12_middleware/02_custom.py`:
+LangChain ships a set of middleware for the common guardrails and limits:
 
-```bash
-uv run python course/12_middleware/02_custom.py
-```
+| Middleware | What it does | Key arguments |
+| --- | --- | --- |
+| `ModelCallLimitMiddleware` | caps model calls so an agent cannot loop forever | `thread_limit`, `exit_behavior` |
+| `ToolCallLimitMiddleware` | caps tool calls so the same tool is not called repeatedly | `thread_limit`, `exit_behavior` |
+| `SummarizationMiddleware` | replaces old messages with a summary once history gets long | a model, `trigger=("tokens", 100)`, `keep=("messages", 2)` |
+| `ModelFallbackMiddleware` | tries fallback models when the primary model fails | fallback models, in order |
+
+`01_builtin.py` — focus on wrapping an agent with built-in limits:
 
 ```python
-"""Writing your own middleware.
+agent = create_agent(
+    model=model,
+    tools=[get_weather],
+    middleware=[
+        ModelCallLimitMiddleware(thread_limit=2, exit_behavior="end"),
+        ToolCallLimitMiddleware(thread_limit=1, exit_behavior="end"),
+    ],
+)
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}]}
+)
+```
 
-    uv run python course/12_middleware/02_custom.py
-"""
+Expected output (`uv run 01_builtin.py`, installed middleware list and final wording vary, full script below):
 
-from __future__ import annotations
+```text
+built-in count: 19
+  AgentMiddleware
+  AutoModeMiddleware
+  ContextEditingMiddleware
+  FilesystemFileSearchMiddleware
+  HumanInTheLoopMiddleware
+  LLMToolSelectorMiddleware
+  ModelCallLimitMiddleware
+  ModelFallbackMiddleware
+  ModelRefusalMiddleware
+  ModelRetryMiddleware
+  ModelRouterMiddleware
+  PIIMiddleware
+  ProviderToolSearchMiddleware
+  ShellToolMiddleware
+  SummarizationMiddleware
+  TodoListMiddleware
+  ToolCallLimitMiddleware
+  ToolErrorMiddleware
+  ToolRetryMiddleware
+message flow: ['HumanMessage', 'AIMessage', 'ToolMessage', 'AIMessage']
+final: The weather in Paris is currently **22°C and sunny**. Pleasant conditions — a good day to be outdoors. 🌞
+```
 
+What to notice:
+
+- `ModelCallLimitMiddleware` stops an agent that is going round in circles. It is the cheapest safety net there is.
+- `ToolCallLimitMiddleware` stops the model from calling the same tool over and over. In the [RAG lesson](/langchain/09-rag/) an uncapped agent made twelve searches for one question.
+- `SummarizationMiddleware` replaces old messages with a summary once the history gets long. It needs a model to do it, and both `trigger` and `keep` are **`(kind, value)` tuples**, not dicts.
+- The models you pass to `ModelFallbackMiddleware` are the **fallbacks**. The agent keeps its own model as the primary and tries it first; the middleware's models are tried in order after it fails. That is why the first parameter is called `first_model` and reads like the primary — it is the first *fallback*.
+- Middleware is just a list, and the order is the order they wrap the call.
+
+<details>
+<summary>Full runnable script: <code>01_builtin.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware, wrap_model_call
+from langchain.agents import middleware as mw
+from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from langchain.tools import tool
-from langchain_core.messages import AIMessage
+from langchain_openai import ChatOpenAI
 
-from _common import chat_model
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
 
 
 @tool
@@ -383,146 +274,39 @@ def get_weather(city: str) -> str:
     return f"It is 22C and sunny in {city}."
 
 
-class RedactEmails(AgentMiddleware):
-    """Removes anything that looks like an email address from the prompt."""
+names = sorted(name for name in dir(mw) if name.endswith("Middleware"))
+print("built-in count:", len(names))
+for name in names:
+    print(" ", name)
+assert "ModelCallLimitMiddleware" in names
+assert "ToolCallLimitMiddleware" in names
 
-    def wrap_model_call(self, request, handler):
-        system_prompt = request.system_prompt or ""
-        redacted = system_prompt.replace("@", " at ")
-        request.system_prompt = redacted
-        return handler(request)
+agent = create_agent(
+    model=model,
+    tools=[get_weather],
+    middleware=[
+        ModelCallLimitMiddleware(thread_limit=2, exit_behavior="end"),
+        ToolCallLimitMiddleware(thread_limit=1, exit_behavior="end"),
+    ],
+)
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}]}
+)
 
-
-@wrap_model_call
-def count_tokens(request, handler):
-    """Counts the model calls, then lets the call happen."""
-    count = getattr(count_tokens, "calls", 0) + 1
-    count_tokens.calls = count
-    print(f"   [wrap_model_call] model call #{count}")
-    print(f"   [wrap_model_call] tools available -> {len(request.tools or [])}")
-    return handler(request)
-
-
-def main() -> None:
-    # --- 1. a middleware class -------------------------------------------------
-    print("== 1. a middleware class ==")
-    print("  AgentMiddleware is the base class. Override the hook you want:")
-    print("    before_agent, before_model, after_model, after_agent")
-    print("    wrap_model_call, wrap_tool_call")
-
-    # --- 2. use the class ------------------------------------------------------
-    print("\n== 2. use the class ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[RedactEmails()],
-    )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "Weather in Paris?"}]}
-    )
-    print("  final ->", result["messages"][-1].content[:80])
-
-    # --- 3. a decorator is shorter ---------------------------------------------
-    print("\n== 3. a decorator is shorter ==")
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[count_tokens],
-    )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "Weather in Paris?"}]}
-    )
-    print("  final ->", result["messages"][-1].content[:80])
-
-    # --- 4. refusing to let the call happen ------------------------------------
-    print("\n== 4. refusing to let the call happen ==")
-    print("  wrap_model_call can answer without calling the model at all.")
-    print("  That is how you build a guardrail, a rate limiter, or a cache.")
-
-    @wrap_model_call
-    def refuse_without_permission(request, handler):
-        """Refuses the call outright, without calling the model."""
-        for message in request.messages or []:
-            if "forbidden" in str(message.content).lower():
-                # Returning a message *instead of* calling the handler is
-                # the whole trick: the model is never asked.
-                return AIMessage(content="I cannot help with that.")
-        return handler(request)
-
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[refuse_without_permission],
-    )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "This is forbidden."}]}
-    )
-    print("  final ->", result["messages"][-1].content[:80])
-    print("  The model was never called. The middleware answered for it.")
-
-    # --- 5. middleware order ---------------------------------------------------
-    print("\n== 5. middleware order ==")
-    # The counter lives on the function, so it carries over from the run
-    # above. Reset it, so the numbers here start at one.
-    count_tokens.calls = 0
-    agent = create_agent(
-        model=chat_model(),
-        tools=[get_weather],
-        middleware=[RedactEmails(), count_tokens],
-    )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "Weather in Paris?"}]}
-    )
-    print("  final ->", result["messages"][-1].content[:80])
-
-
-if __name__ == "__main__":
-    main()
+print("message flow:", [type(message).__name__ for message in result["messages"]])
+final = result["messages"][-1].text
+print("final:", final)
+assert len(result["messages"]) == 4
+assert "22" in final and "Paris" in final
 ```
 
-```
-/Volumes/my_slow_dis/learning/langchain_ecosystem/langchain/course/12_middleware/02_custom.py:28: DeprecationWarning: Direct attribute assignment to ModelRequest.system_prompt is deprecated. Use request.override(system_message=SystemMessage(...)) instead to create a new request with the modified system message.
-  request.system_prompt = redacted
-/Volumes/my_slow_dis/learning/langchain_ecosystem/langchain/course/12_middleware/02_custom.py:28: DeprecationWarning: Direct attribute assignment to ModelRequest.system_prompt is deprecated. Use request.override(system_message=SystemMessage(...)) instead to create a new request with the modified system message.
-  request.system_prompt = redacted
-== 1. a middleware class ==
-  AgentMiddleware is the base class. Override the hook you want:
-    before_agent, before_model, after_model, after_agent
-    wrap_model_call, wrap_tool_call
+</details>
 
-== 2. use the class ==
-  final -> It's currently **22°C and sunny** in Paris — a pleasant day! ☀️
+---
 
-== 3. a decorator is shorter ==
-   [wrap_model_call] model call #1
-   [wrap_model_call] tools available -> 1
-   [wrap_model_call] model call #2
-   [wrap_model_call] tools available -> 1
-  final -> The current weather in Paris is **22°C and sunny** — a pleasant day! ☀️
+## 4. Writing your own
 
-== 4. refusing to let the call happen ==
-  wrap_model_call can answer without calling the model at all.
-  That is how you build a guardrail, a rate limiter, or a cache.
-  final -> I cannot help with that.
-  The model was never called. The middleware answered for it.
-
-== 5. middleware order ==
-   [wrap_model_call] model call #1
-   [wrap_model_call] tools available -> 1
-   [wrap_model_call] model call #2
-   [wrap_model_call] tools available -> 1
-  final -> It's currently **22°C and sunny** in Paris. Pleasant conditions — a light jacket
-```
-
-### As a class
-
-`AgentMiddleware` is the base class. Override the hook you want. `wrap_model_call` receives the request and a handler: change the request, then call the handler.
-
-### As a decorator
-
-The same thing, shorter.
-
-### Not calling the handler
+`AgentMiddleware` is the base class. Override the hook you want. `wrap_model_call` receives the request and a handler: change the request, then call the handler. The decorator form (`@wrap_model_call`) is the same hook, shorter.
 
 The most useful thing `wrap_model_call` can do is **not call the handler**. That is how you build:
 
@@ -531,11 +315,108 @@ The most useful thing `wrap_model_call` can do is **not call the handler**. That
 - a rate limiter that short-circuits,
 - a redaction pass that rewrites the prompt.
 
-Returning a message *instead of* calling the handler is the whole trick - the model is never asked.
+Returning a message *instead of* calling the handler is the whole trick — the model is never asked.
+
+`02_custom.py` — focus on a `wrap_model_call` hook that answers without calling the model:
+
+```python
+class RefuseForbidden(AgentMiddleware):
+    """Answer blocked requests without calling the model."""
+
+    def wrap_model_call(self, request, handler):
+        for message in request.messages:
+            if "forbidden" in str(message.content).lower():
+                return AIMessage(content="I cannot help with that.")
+        return handler(request)
+```
+
+Expected output (`uv run 02_custom.py`, final wording varies, full script below):
+
+```text
+model call: 1 tools: 1
+model call: 2 tools: 1
+final: The weather in Paris is currently **22°C and sunny** — pleasant conditions for being outdoors.
+blocked: I cannot help with that.
+calls after blocked request: 2
+```
+
+What to notice:
+
+- `AgentMiddleware` is the base class; override `before_agent`, `before_model`, `after_model`, `after_agent`, `wrap_model_call`, or `wrap_tool_call`.
+- `@wrap_model_call` is the decorator form of the same hook. In the full script, `count_calls` counts the model calls for the normal weather request: two, because the first call asks for the tool and the second answers.
+- The blocked request returns an `AIMessage` *instead of* calling `handler(request)`, so the model is never called — `count_calls` stays at 2.
+- The order of the middleware list is the order they wrap the call.
+
+<details>
+<summary>Full runnable script: <code>02_custom.py</code></summary>
+
+```python
+import os
+
+from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, wrap_model_call
+from langchain.tools import tool
+from langchain_core.messages import AIMessage
+from langchain_openai import ChatOpenAI
+
+load_dotenv()
+
+model = ChatOpenAI(
+    base_url=os.environ["LAB_LLM_BASE_URL"],
+    api_key=os.environ["LAB_LLM_API_KEY"],
+    model=os.environ["LAB_LLM_MODEL"],
+)
+
+
+@tool
+def get_weather(city: str) -> str:
+    """Get the current weather for a city."""
+    return f"It is 22C and sunny in {city}."
+
+
+class RefuseForbidden(AgentMiddleware):
+    """Answer blocked requests without calling the model."""
+
+    def wrap_model_call(self, request, handler):
+        for message in request.messages:
+            if "forbidden" in str(message.content).lower():
+                return AIMessage(content="I cannot help with that.")
+        return handler(request)
+
+
+@wrap_model_call
+def count_calls(request, handler):
+    count_calls.calls = getattr(count_calls, "calls", 0) + 1
+    print("model call:", count_calls.calls, "tools:", len(request.tools or []))
+    return handler(request)
+
+
+agent = create_agent(
+    model=model, tools=[get_weather], middleware=[RefuseForbidden(), count_calls]
+)
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}]}
+)
+final = result["messages"][-1].text
+print("final:", final)
+calls_after_normal = count_calls.calls
+blocked = agent.invoke(
+    {"messages": [{"role": "user", "content": "This is forbidden."}]}
+)
+blocked_text = blocked["messages"][-1].text
+print("blocked:", blocked_text)
+print("calls after blocked request:", count_calls.calls)
+assert "22" in final and "Paris" in final
+assert blocked_text == "I cannot help with that."
+assert count_calls.calls == calls_after_normal
+```
+
+</details>
 
 ---
 
-## What to take away
+## 5. What to take away
 
 - **Middleware is the harness around the loop,** and it is a plain list.
 - **`before_model` and `after_model` fire once per model call.** Two model calls, two pairs.

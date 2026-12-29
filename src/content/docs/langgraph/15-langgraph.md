@@ -1,7 +1,7 @@
 ---
 title: "LangGraph: The API"
 description: Nodes, edges, state and reducers - the graph primitives that every agent is built from, and the difference between a node and a routing function
-date: 2026-12-06
+date: 2026-12-29
 sidebar:
   order: 3
 ---
@@ -10,9 +10,9 @@ sidebar:
 
 > **Audience:** Anyone who has used `create_agent` and wants to know what it built underneath.
 
-Part of the [LangGraph course](/langgraph/00-course-map/). If you have not met the agent loop yet, start with [agents](/langchain/11-agents/) - an agent is a compiled graph, and this lesson is about the graph. If you would rather build one of these yourself first, the [core workflow walkthrough](/langgraph/18-core-workflow/) takes a graph from a single node up to a conversational agent.
+Part of the [LangGraph course](/langgraph/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
-Five scripts in `course/15_graph/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it. Each script prints numbered sections and labels its own output, so running it teaches the lesson without you having to read the article first.
+If you have not met the agent loop yet, start with [agents](/langchain/11-agents/) - an agent is a compiled graph, and this lesson is about the graph. If you would rather build one of these yourself first, the [core workflow walkthrough](/langgraph/18-core-workflow/) takes a graph from a single node up to a conversational agent.
 
 Every agent is a compiled graph, so these five ideas are enough to build most of what people build agents for: nodes, edges, state, reducers - and the difference between a node and a routing function.
 
@@ -20,112 +20,71 @@ Every agent is a compiled graph, so these five ideas are enough to build most of
 
 ## Table of Contents
 
-1. [Nodes and edges](#1-nodes-and-edges)
-2. [Reducers](#2-reducers)
-3. [Conditional edges](#3-conditional-edges)
-4. [Nodes, routing functions, and the guard](#4-nodes-routing-functions-and-the-guard)
-5. [Patterns worth copying](#5-patterns-worth-copying)
+1. [Setup](#1-setup)
+2. [Nodes and edges](#2-nodes-and-edges)
+3. [Reducers](#3-reducers)
+4. [Conditional edges](#4-conditional-edges)
+5. [Nodes, routing functions, and the guard](#5-nodes-routing-functions-and-the-guard)
+6. [Patterns worth copying](#6-patterns-worth-copying)
+7. [What to take away](#7-what-to-take-away)
 
 ---
 
-## 1. Nodes and edges
+## 1. Setup
 
-The script - `course/15_graph/00_state_graph.py`:
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- **No API key or model endpoint is needed.** Every example on this page builds and runs a local LangGraph graph with mock data and no model calls.
+
+### Install dependencies
 
 ```bash
-uv run python course/15_graph/00_state_graph.py
+uv init langgraph-api-demo
+cd langgraph-api-demo
+uv add langgraph
 ```
 
+:::caution
+These lessons need no `.env` file and no API key. If you extend an example to call a model, keep credentials in `.env` and never commit that file or paste a real key into code.
+:::
+
+:::note
+The expected outputs below were captured from actual runs of the full scripts. Each full script has `assert` lines for deterministic verification. Focus snippets assume imports and helpers defined in the full script in the same section.
+:::
+
+---
+
+## 2. Nodes and edges
+
+A graph is a state, some nodes that read and update it, and edges that say which node runs next.
+
+`01_state_graph.py` — focus on the state, one node, and unconditional edges:
+
 ```python
-"""StateGraph: nodes, edges and state.
-
-    uv run python course/15_graph/00_state_graph.py
-"""
-
-from __future__ import annotations
-
-from typing import TypedDict
-
-from langgraph.graph import END, START, StateGraph
-
-
 class State(TypedDict):
-    """What the graph carries from node to node."""
-
     question: str
     answer: str
     steps: list[str]
 
+def answer(state: State) -> dict:
+    return {
+        "answer": f"The answer to '{state['question']}' is 42.",
+        "steps": ["answered"],
+    }
 
-def main() -> None:
-    # --- 1. the state -----------------------------------------------------------
-    print("== 1. the state ==")
-    print("  fields ->", list(State.__annotations__.keys()))
-    print("  The state is a TypedDict. Every node gets it and returns a")
-    print("  partial update.")
-
-    # --- 2. the nodes -----------------------------------------------------------
-    print("\n== 2. the nodes ==")
-
-    def receive(state: State) -> dict:
-        return {"question": state["question"], "steps": ["received"]}
-
-    def answer(state: State) -> dict:
-        return {"answer": f"The answer to '{state['question']}' is 42.", "steps": ["answered"]}
-
-    def shout(state: State) -> dict:
-        return {"answer": state["answer"].upper(), "steps": ["shouted"]}
-
-    # --- 3. wire it up ----------------------------------------------------------
-    print("\n== 3. wire it up ==")
-    builder = StateGraph(State)
-    builder.add_node("receive", receive)
-    builder.add_node("answer", answer)
-    builder.add_node("shout", shout)
-    builder.add_edge(START, "receive")
-    builder.add_edge("receive", "answer")
-    builder.add_edge("answer", "shout")
-    builder.add_edge("shout", END)
-    graph = builder.compile()
-    print("  type ->", type(graph).__name__)
-
-    # --- 4. run it --------------------------------------------------------------
-    print("\n== 4. run it ==")
-    result = graph.invoke({"question": "What is the meaning of life?"})
-    print("  answer ->", result["answer"])
-    print("  steps  ->", result["steps"])
-
-    # --- 5. see the graph --------------------------------------------------------
-    print("\n== 5. see the graph ==")
-    print(graph.get_graph().draw_mermaid())
-
-
-if __name__ == "__main__":
-    main()
+builder = StateGraph(State)
+builder.add_node("answer", answer)
+builder.add_edge(START, "answer")
+builder.add_edge("answer", END)
 ```
 
-Two things to take from it.
+Expected output (`uv run 01_state_graph.py`, no API key needed, full script below):
 
-**The state is a TypedDict. Every node gets it and returns a partial update.** It says what it changed, not the whole state. That is what makes a node composable.
-
-**`START` and `END` are the entry and the exit points, and `add_edge` is unconditional.** The graph always takes it.
-
-```
-== 1. the state ==
-  fields -> ['question', 'answer', 'steps']
-  The state is a TypedDict. Every node gets it and returns a
-  partial update.
-
-== 2. the nodes ==
-
-== 3. wire it up ==
-  type -> CompiledStateGraph
-
-== 4. run it ==
-  answer -> THE ANSWER TO 'WHAT IS THE MEANING OF LIFE?' IS 42.
-  steps  -> ['shouted']
-
-== 5. see the graph ==
+```text
+answer: THE ANSWER TO 'WHAT IS THE MEANING OF LIFE?' IS 42.
+steps: ['shouted']
 ---
 config:
   flowchart:
@@ -146,7 +105,12 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
-The `steps` list has no reducer, so the last write wins - `shout` replaced the list rather than adding to it. [Section 2](#2-reducers) is about what to do about that.
+What to notice:
+
+- **The state is a `TypedDict`.** Every node receives it and returns a **partial update** - only the keys it changed, not the whole state. That is what makes a node composable.
+- **`START` and `END` are the entry and exit points**, and `add_edge` is unconditional - the graph always takes it.
+- **Without a reducer the last write wins.** `steps` has no reducer, so `shout` replaced the list rather than adding to it; the result is `['shouted']`. [Section 3](#3-reducers) is about what to do about that.
+- **Use `draw_mermaid()` to inspect the graph.** There is no `draw_ascii()` in this version - it wants an extra dependency (`grandalf`) that LangChain does not require. `draw_mermaid_png()` also works, but it posts the diagram to the [mermaid.ink](https://mermaid.ink) API and needs network access; that is fine for a diagram in a README and a bad idea in a build step. `draw_mermaid()` is local, and free.
 
 The graph, drawn:
 
@@ -166,30 +130,108 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
-There is no `draw_ascii()` in this version - it wants an extra dependency (`grandalf`) that LangChain does not require. Use `draw_mermaid()`.
+<details>
+<summary>Full runnable script: <code>01_state_graph.py</code></summary>
 
-`draw_mermaid_png()` also works, but it posts the diagram to the [mermaid.ink](https://mermaid.ink) API and needs network access to do it. That is fine for a diagram in a README and a bad idea in a build step - `draw_mermaid()` is local, and free.
+```python
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict):
+    question: str
+    answer: str
+    steps: list[str]
+
+
+def receive(state: State) -> dict:
+    return {"question": state["question"], "steps": ["received"]}
+
+
+def answer(state: State) -> dict:
+    return {
+        "answer": f"The answer to '{state['question']}' is 42.",
+        "steps": ["answered"],
+    }
+
+
+def shout(state: State) -> dict:
+    return {"answer": state["answer"].upper(), "steps": ["shouted"]}
+
+
+builder = StateGraph(State)
+builder.add_node("receive", receive)
+builder.add_node("answer", answer)
+builder.add_node("shout", shout)
+builder.add_edge(START, "receive")
+builder.add_edge("receive", "answer")
+builder.add_edge("answer", "shout")
+builder.add_edge("shout", END)
+graph = builder.compile()
+
+result = graph.invoke({"question": "What is the meaning of life?"})
+print("answer:", result["answer"])
+print("steps:", result["steps"])
+print(graph.get_graph().draw_mermaid())
+
+assert result["answer"] == "THE ANSWER TO 'WHAT IS THE MEANING OF LIFE?' IS 42."
+assert result["steps"] == ["shouted"]  # no reducer: last write wins
+```
+
+</details>
 
 ---
 
-## 2. Reducers
+## 3. Reducers
 
 Two nodes writing the same key raises a question: **what is the new value?**
 
-The script - `course/15_graph/01_reducers.py`:
-
-```bash
-uv run python course/15_graph/01_reducers.py
-```
+`02_reducers.py` — focus on `Annotated[...]` attaching a reducer to a state field:
 
 ```python
-"""Reducers: how two updates to the same key are combined.
+def add_one(left: list[str], right: list[str]) -> list[str]:
+    return left + right
 
-    uv run python course/15_graph/01_reducers.py
-"""
+class State(TypedDict):
+    messages: Annotated[list[str], add_one]
+    count: int
 
-from __future__ import annotations
+def first(state: State) -> dict:
+    return {"messages": ["first"], "count": 1}
 
+def second(state: State) -> dict:
+    return {"messages": ["second"], "count": 2}
+```
+
+Expected output (`uv run 02_reducers.py`, no API key needed, full script below):
+
+```text
+messages: ['first', 'second']
+count: 2
+without reducer: ['b']
+```
+
+What to notice:
+
+- `Annotated[list[str], add_one]` is the answer. The reducer takes the current value and the new value and returns the combined value - here `['first'] + ['second']`.
+- `count` has no reducer, so the second write replaces the first: the last write wins and `count` is `2`.
+- The full script runs the no-reducer case side by side: only `'b'` is left, because the second node replaced the list.
+
+### The built-in reducer you will actually use
+
+```python
+from langgraph.graph.message import add_messages
+```
+
+`add_messages` is for message lists. It appends, and it **updates in place when a message has the same id** - which is what makes an agent's message history correct when a message is revised.
+
+`operator.add` is the built-in reducer for plain lists. Most of the time, `add_messages` is the reducer you want.
+
+<details>
+<summary>Full runnable script: <code>02_reducers.py</code></summary>
+
+```python
 from typing import Annotated, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -201,8 +243,6 @@ def add_one(left: list[str], right: list[str]) -> list[str]:
 
 
 class State(TypedDict):
-    """The state, with a reducer on one field."""
-
     messages: Annotated[list[str], add_one]
     count: int
 
@@ -215,259 +255,81 @@ def second(state: State) -> dict:
     return {"messages": ["second"], "count": 2}
 
 
-def main() -> None:
-    # --- 1. the problem ---------------------------------------------------------
-    print("== 1. the problem ==")
-    print("  Two nodes both write 'messages'. What is the new value?")
-    print("  Without a reducer, the second write replaces the first.")
-    print("  With one, LangGraph asks the reducer how to combine them.")
+builder = StateGraph(State)
+builder.add_node("first", first)
+builder.add_node("second", second)
+builder.add_edge(START, "first")
+builder.add_edge("first", "second")
+builder.add_edge("second", END)
+graph = builder.compile()
 
-    # --- 2. the reducer ----------------------------------------------------------
-    print("\n== 2. the reducer ==")
-    print("  Annotated[list[str], add_one]")
-    print("  The reducer takes the current value and the new value, and")
-    print("  returns the combined value.")
-
-    # --- 3. two nodes writing the same key ----------------------------------------
-    print("\n== 3. two nodes writing the same key ==")
-    builder = StateGraph(State)
-    builder.add_node("first", first)
-    builder.add_node("second", second)
-    builder.add_edge(START, "first")
-    builder.add_edge("first", "second")
-    builder.add_edge("second", END)
-    graph = builder.compile()
-
-    result = graph.invoke({"messages": [], "count": 0})
-    print("  messages ->", result["messages"])
-    print("  count    ->", result["count"])
-    print("  'messages' was combined. 'count' was replaced - it has no")
-    print("  reducer, so the last write wins.")
-
-    # --- 4. the built-in reducers -------------------------------------------------
-    print("\n== 4. the built-in reducers ==")
-    from langgraph.graph.message import add_messages
-
-    print("  add_messages - for message lists. It appends, and updates in")
-    print("                 place when a message has the same id.")
-    print("  operator.add - for lists")
-    print("  Most of the time you want add_messages.")
-
-    # --- 5. what happens without a reducer ------------------------------------------
-    print("\n== 5. what happens without a reducer ==")
-
-    class NoReducer(TypedDict):
-        messages: list[str]
-
-    def a(state: NoReducer) -> dict:
-        return {"messages": ["a"]}
-
-    def b(state: NoReducer) -> dict:
-        return {"messages": ["b"]}
-
-    builder = StateGraph(NoReducer)
-    builder.add_node("a", a)
-    builder.add_node("b", b)
-    builder.add_edge(START, "a")
-    builder.add_edge("a", "b")
-    builder.add_edge("b", END)
-    graph = builder.compile()
-    result = graph.invoke({"messages": []})
-    print("  messages ->", result["messages"])
-    print("  Only 'b' is left. That is what 'last write wins' looks like.")
+result = graph.invoke({"messages": [], "count": 0})
+print("messages:", result["messages"])
+print("count:", result["count"])
+assert result["messages"] == ["first", "second"]  # reducer combined the writes
+assert result["count"] == 2  # no reducer: last write wins
 
 
-if __name__ == "__main__":
-    main()
+class NoReducer(TypedDict):
+    messages: list[str]
+
+
+def a(state: NoReducer) -> dict:
+    return {"messages": ["a"]}
+
+
+def b(state: NoReducer) -> dict:
+    return {"messages": ["b"]}
+
+
+plain = StateGraph(NoReducer)
+plain.add_node("a", a)
+plain.add_node("b", b)
+plain.add_edge(START, "a")
+plain.add_edge("a", "b")
+plain.add_edge("b", END)
+plain_result = plain.compile().invoke({"messages": []})
+print("without reducer:", plain_result["messages"])
+assert plain_result["messages"] == ["b"]  # last write wins
 ```
 
-`Annotated[list[str], add_one]` is the answer. The reducer takes the current value and the new value, and returns the combined value.
-
-Without a reducer, the second write replaces the first - that is what "last write wins" looks like, and the script shows both cases side by side.
-
-```
-== 1. the problem ==
-  Two nodes both write 'messages'. What is the new value?
-  Without a reducer, the second write replaces the first.
-  With one, LangGraph asks the reducer how to combine them.
-
-== 2. the reducer ==
-  Annotated[list[str], add_one]
-  The reducer takes the current value and the new value, and
-  returns the combined value.
-
-== 3. two nodes writing the same key ==
-  messages -> ['first', 'second']
-  count    -> 2
-  'messages' was combined. 'count' was replaced - it has no
-  reducer, so the last write wins.
-
-== 4. the built-in reducers ==
-  add_messages - for message lists. It appends, and updates in
-                 place when a message has the same id.
-  operator.add - for lists
-  Most of the time you want add_messages.
-
-== 5. what happens without a reducer ==
-  messages -> ['b']
-  Only 'b' is left. That is what 'last write wins' looks like.
-```
-
-### The built-in reducer you will actually use
-
-```python
-from langgraph.graph.message import add_messages
-```
-
-`add_messages` is for message lists. It appends, and it **updates in place when a message has the same id** - which is what makes an agent's message history correct when a message is revised.
-
-Most of the time, `add_messages` is the reducer you want.
+</details>
 
 ---
 
-## 3. Conditional edges
+## 4. Conditional edges
 
 A conditional edge lets the graph choose its own next node.
 
-The script - `course/15_graph/02_conditional.py`:
-
-```bash
-uv run python course/15_graph/02_conditional.py
-```
+`03_conditional.py` — focus on the routing function and its path map:
 
 ```python
-"""Conditional edges: letting the graph choose its own next node.
-
-    uv run python course/15_graph/02_conditional.py
-"""
-
-from __future__ import annotations
-
-from typing import TypedDict
-
-from langgraph.graph import END, START, StateGraph
-
-
-class State(TypedDict):
-    """What the graph carries."""
-
-    question: str
-    answer: str
-    confidence: float
-
-
-def classify(state: State) -> dict:
-    """Give the question a confidence score.
-
-    The score never goes down. That is what stops the loop below.
-    """
-    question = state["question"]
-    fresh = 0.9 if "?" in question else 0.4
-    score = max(state.get("confidence", 0.0), fresh)
-    return {"confidence": score, "answer": f"A guess about '{question}'."}
-
-
-def research(state: State) -> dict:
-    """Do more work when the first answer was not confident.
-
-    The confidence goes up, so the graph does not loop for ever.
-    """
-    return {
-        "answer": f"After researching: {state['answer']}",
-        "confidence": 0.95,
-    }
-
-
 def route(state: State) -> str:
-    """Pick the next node."""
     if state["confidence"] >= 0.7:
         return "done"
     return "research"
 
-
-def main() -> None:
-    # --- 1. the graph -----------------------------------------------------------
-    print("== 1. the graph ==")
-    builder = StateGraph(State)
-    builder.add_node("classify", classify)
-    builder.add_node("research", research)
-    builder.add_node("done", lambda state: {})
-    builder.add_edge(START, "classify")
-    builder.add_conditional_edges(
-        "classify",
-        route,
-        {"research": "research", "done": "done"},
-    )
-    builder.add_edge("research", "classify")
-    builder.add_edge("done", END)
-    graph = builder.compile()
-    print("  type ->", type(graph).__name__)
-
-    # --- 2. a confident question --------------------------------------------------
-    print("\n== 2. a confident question ==")
-    result = graph.invoke({"question": "What is the capital of France?", "answer": "", "confidence": 0})
-    print("  answer     ->", result["answer"])
-    print("  confidence ->", result["confidence"])
-
-    # --- 3. an unconfident question -----------------------------------------------
-    print("\n== 3. an unconfident question ==")
-    result = graph.invoke({"question": "capital of France", "answer": "", "confidence": 0})
-    print("  answer     ->", result["answer"])
-    print("  confidence ->", result["confidence"])
-
-    # --- 4. the path map -----------------------------------------------------------
-    print("\n== 4. the path map ==")
-    print("  The third argument to add_conditional_edges is the path map:")
-    print('    {"research": "research", "done": "done"}')
-    print("  It says which node each return value leads to. Without it,")
-    print("  LangGraph uses the returned string as the node name directly.")
-    print("  A path map keeps the routing logic and the graph structure")
-    print("  in two separate places, and makes the graph readable.")
-
-    # --- 5. the loop --------------------------------------------------------------
-    print("\n== 5. the loop ==")
-    print("  'research' goes back to 'classify'. That is a loop.")
-    print("  A loop needs a way out: the research node raises the")
-    print("  confidence, so the second pass routes to 'done'.")
-    print("  If nothing changes the state, the graph runs until it hits the")
-    print("  recursion limit - and you get a GraphRecursionError.")
-
-
-if __name__ == "__main__":
-    main()
+builder.add_conditional_edges(
+    "classify",
+    route,
+    {"research": "research", "done": "done"},
+)
 ```
 
-The third argument of `add_conditional_edges` is the **path map**: it says which node each return value leads to.
+Expected output (`uv run 03_conditional.py`, no API key needed, full script below):
 
-Without it, LangGraph uses the returned string as the node name directly. A path map keeps the routing logic and the graph structure in two separate places, and makes the graph readable.
-
+```text
+confident answer: A guess about 'What is the capital of France?'.
+confident score: 0.9
+unsure answer: A guess about 'capital of France'.
+unsure score: 0.95
 ```
-== 1. the graph ==
-  type -> CompiledStateGraph
 
-== 2. a confident question ==
-  answer     -> A guess about 'What is the capital of France?'.
-  confidence -> 0.9
+What to notice:
 
-== 3. an unconfident question ==
-  answer     -> A guess about 'capital of France'.
-  confidence -> 0.95
-
-== 4. the path map ==
-  The third argument to add_conditional_edges is the path map:
-    {"research": "research", "done": "done"}
-  It says which node each return value leads to. Without it,
-  LangGraph uses the returned string as the node name directly.
-  A path map keeps the routing logic and the graph structure
-  in two separate places, and makes the graph readable.
-
-== 5. the loop ==
-  'research' goes back to 'classify'. That is a loop.
-  A loop needs a way out: the research node raises the
-  confidence, so the second pass routes to 'done'.
-  If nothing changes the state, the graph runs until it hits the
-  recursion limit - and you get a GraphRecursionError.
-```
+- The third argument of `add_conditional_edges` is the **path map**: it says which node each return value leads to. Without it, LangGraph uses the returned string as the node name directly. A path map keeps the routing logic and the graph structure in two separate places, and makes the graph readable.
+- **`research` goes back to `classify`. That is a loop.** A loop needs a way out: `classify` uses `max(...)`, so its confidence score never goes down; `research` raises it to `0.95`, and the second pass routes to `done`.
+- If nothing changes the state, the graph runs until it hits the recursion limit and raises `GraphRecursionError`.
 
 ### Loops need a way out
 
@@ -475,303 +337,125 @@ The reason `research` feeds back into `classify` is that `classify` set the conf
 
 ```python
 def classify(state: State) -> dict:
-    fresh = 0.9 if "?" in question else 0.4
+    fresh = 0.9 if "?" in state["question"] else 0.4
     score = max(state.get("confidence", 0.0), fresh)
-    return {"confidence": score, "answer": ...}
+    return {"confidence": score, "answer": f"A guess about '{state['question']}'."}
 ```
 
 **A loop in a graph is bounded by the recursion limit, not by the graph.** If a node does not change the state in a way that leads somewhere else, you get an error rather than an answer:
 
-```
+```text
 GraphRecursionError: Recursion limit of 10007 reached without hitting a stop condition.
 ```
 
-The other way out is to put a counter in the state and let the counter end the loop. That is [section 5](#5-patterns-worth-copying).
+The other way out is to put a counter in the state and let the counter end the loop. That is [section 6](#6-patterns-worth-copying).
+
+<details>
+<summary>Full runnable script: <code>03_conditional.py</code></summary>
+
+```python
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict):
+    question: str
+    answer: str
+    confidence: float
+
+
+def classify(state: State) -> dict:
+    fresh = 0.9 if "?" in state["question"] else 0.4
+    score = max(state.get("confidence", 0.0), fresh)
+    return {"confidence": score, "answer": f"A guess about '{state['question']}'."}
+
+
+def research(state: State) -> dict:
+    return {"answer": f"After researching: {state['answer']}", "confidence": 0.95}
+
+
+def route(state: State) -> str:
+    if state["confidence"] >= 0.7:
+        return "done"
+    return "research"
+
+
+builder = StateGraph(State)
+builder.add_node("classify", classify)
+builder.add_node("research", research)
+builder.add_node("done", lambda state: {})
+builder.add_edge(START, "classify")
+builder.add_conditional_edges(
+    "classify",
+    route,
+    {"research": "research", "done": "done"},
+)
+builder.add_edge("research", "classify")
+builder.add_edge("done", END)
+graph = builder.compile()
+
+confident = graph.invoke(
+    {"question": "What is the capital of France?", "answer": "", "confidence": 0}
+)
+print("confident answer:", confident["answer"])
+print("confident score:", confident["confidence"])
+assert confident["confidence"] == 0.9
+assert confident["answer"] == "A guess about 'What is the capital of France?'."
+
+unsure = graph.invoke({"question": "capital of France", "answer": "", "confidence": 0})
+print("unsure answer:", unsure["answer"])
+print("unsure score:", unsure["confidence"])
+assert unsure["confidence"] == 0.95
+assert unsure["answer"] == "A guess about 'capital of France'."
+```
+
+</details>
 
 ---
 
-## 4. Nodes, routing functions, and the guard
+## 5. Nodes, routing functions, and the guard
 
 Not every function in a LangGraph workflow is a node. Some functions do work and update the state. Others do nothing but decide where execution goes next.
 
 **The return type tells you which one you are looking at.**
 
-The script - `course/15_graph/04_guard_node.py`:
-
-```bash
-uv run python course/15_graph/04_guard_node.py
-```
+`04_guard_node.py` — focus on a cheap guard node and the routing function that skips the expensive work:
 
 ```python
-"""A guard node: refusing the work before it starts.
-
-    uv run python course/15_graph/04_guard_node.py
-"""
-
-from __future__ import annotations
-
-from typing import TypedDict
-
-from langgraph.graph import END, START, StateGraph
-
-# A tiny corpus to search, so the lesson is about the guard and not about
-# retrieval.
-DOCUMENTS = [
-    "Kubernetes is a container orchestration platform.",
-    "Docker is used to containerize applications.",
-    "LangGraph helps build stateful AI agent workflows.",
-]
-
-
-class State(TypedDict):
-    """What the graph carries from node to node."""
-
-    question: str
-    documents: list[str]
-    answer: str
-    question_is_valid: bool
-
-
 def validate_question(state: State) -> dict:
-    """Decide whether the question is worth answering.
-
-    This is the guard. It is cheap - it reads a string and writes a bool -
-    and it runs before anything expensive.
-    """
-    if not state["question"].strip():
-        return {"question_is_valid": False}
-    return {"question_is_valid": True}
-
+    return {"question_is_valid": bool(state["question"].strip())}
 
 def route_validation(state: State) -> str:
-    """Decide whether to do the work or to answer straight away."""
-    if state["question_is_valid"]:
-        return "valid"
-    return "invalid"
+    return "valid" if state["question_is_valid"] else "invalid"
 
-
-def retrieve(state: State) -> dict:
-    """Look for documents that match the question."""
-    matches: list[str] = []
-    for document in DOCUMENTS:
-        for word in state["question"].lower().split():
-            if word in document.lower():
-                matches.append(document)
-                break
-
-    return {"documents": matches}
-
-
-def check_documents(state: State) -> str:
-    """Decide whether the documents are enough to answer from."""
-    if state["documents"]:
-        return "found"
-    return "not_found"
-
-
-def generate_answer(state: State) -> dict:
-    """Answer from the documents that were retrieved."""
-    answer = "Based on the documents:\n"
-    answer += "\n".join(state["documents"])
-    return {"answer": answer}
-
-
-def no_answer(state: State) -> dict:
-    """Say that there is nothing to answer from."""
-    return {"answer": "Sorry, I couldn't find relevant documents."}
-
-
-def main() -> None:
-    # --- 1. the state -------------------------------------------------------------
-    print("== 1. the state ==")
-    print("  fields ->", list(State.__annotations__.keys()))
-    print("  'question_is_valid' is a flag the guard writes and the routing")
-    print("  function reads. The state is how two nodes talk to each other.")
-
-    # --- 2. the guard -------------------------------------------------------------
-    print("\n== 2. the guard ==")
-    print("  validate_question() is cheap. It reads one string and writes")
-    print("  one bool. It runs before the expensive node, not after it.")
-
-    # --- 3. the routing function --------------------------------------------------
-    print("\n== 3. the routing function ==")
-    print("  route_validation() returns a node name: 'valid' or 'invalid'.")
-    print("  'invalid' goes straight to 'no_answer', so 'retrieve' never")
-    print("  runs for a question that was never going to be answered.")
-
-    # --- 4. the graph -------------------------------------------------------------
-    print("\n== 4. the graph ==")
-    builder = StateGraph(State)
-    builder.add_node("validate", validate_question)
-    builder.add_node("retrieve", retrieve)
-    builder.add_node("generate", generate_answer)
-    builder.add_node("no_answer", no_answer)
-    builder.add_edge(START, "validate")
-    builder.add_conditional_edges(
-        "validate",
-        route_validation,
-        {
-            "valid": "retrieve",
-            "invalid": "no_answer",
-        },
-    )
-    builder.add_conditional_edges(
-        "retrieve",
-        check_documents,
-        {
-            "found": "generate",
-            "not_found": "no_answer",
-        },
-    )
-    builder.add_edge("generate", END)
-    builder.add_edge("no_answer", END)
-    graph = builder.compile()
-    print("  type ->", type(graph).__name__)
-
-    # --- 5. a question that is not worth asking -------------------------------------
-    print("\n== 5. a question that is not worth asking ==")
-    result = graph.invoke({"question": ""})
-    print("  answer            ->", result["answer"])
-    print("  question_is_valid ->", result["question_is_valid"])
-    # 'retrieve' never ran, so 'documents' was never written. The key is not
-    # in the result at all - result["documents"] raises KeyError. Read it
-    # with .get(), or declare it NotRequired.
-    print("  documents         ->", result.get("documents", []))
-    print("  The guard stopped it. 'retrieve' never ran, so there was")
-    print("  nothing to retrieve and nothing was searched for.")
-
-    # --- 6. a question worth answering ------------------------------------------------
-    print("\n== 6. a question worth answering ==")
-    # A one-word question, because the lesson here is the guard and not the
-    # matching. Matching every word of "What is langgraph ?" would hit
-    # every document, because "what" and "is" are in all of them - the
-    # STOPWORDS set in 03_retry_loop.py is the fix.
-    result = graph.invoke({"question": "langgraph"})
-    print("  answer            ->", result["answer"])
-    print("  question_is_valid ->", result["question_is_valid"])
-    print("  documents         ->", result["documents"])
-
-    # --- 7. see the graph ----------------------------------------------------------------
-    print("\n== 7. see the graph ==")
-    print("  The 'invalid' edge skips over 'retrieve' entirely. That is the")
-    print("  whole point of the guard: the expensive node is only reached")
-    print("  when the cheap node said yes.")
-    print(graph.get_graph().draw_mermaid())
-
-
-if __name__ == "__main__":
-    main()
+builder.add_conditional_edges(
+    "validate", route_validation, {"valid": "retrieve", "invalid": "no_answer"}
+)
 ```
 
-The distinction, in one table:
+Expected output (`uv run 04_guard_node.py`, no API key needed, full script below):
 
-| Function                | Role             | Return type                |
-| ----------------------- | ---------------- | -------------------------- |
-| `retrieve()`            | Node             | `dict` - a state update   |
-| `generate_answer()`     | Node             | `dict` - a state update   |
-| `no_answer()`           | Node             | `dict` - a state update   |
-| `check_documents()`     | Routing function | `str` - a routing decision |
-
-This is the whole distinction. A node changes the state; a routing function changes the path.
-
-```
-== 1. the state ==
-  fields -> ['question', 'documents', 'answer', 'question_is_valid']
-  'question_is_valid' is a flag the guard writes and the routing
-  function reads. The state is how two nodes talk to each other.
-
-== 2. the guard ==
-  validate_question() is cheap. It reads one string and writes
-  one bool. It runs before the expensive node, not after it.
-
-== 3. the routing function ==
-  route_validation() returns a node name: 'valid' or 'invalid'.
-  'invalid' goes straight to 'no_answer', so 'retrieve' never
-  runs for a question that was never going to be answered.
-
-== 4. the graph ==
-  type -> CompiledStateGraph
-
-== 5. a question that is not worth asking ==
-  answer            -> Sorry, I couldn't find relevant documents.
-  question_is_valid -> False
-  documents         -> []
-  The guard stopped it. 'retrieve' never ran, so there was
-  nothing to retrieve and nothing was searched for.
-
-== 6. a question worth answering ==
-  answer            -> Based on the documents:
-LangGraph helps build stateful AI agent workflows.
-  question_is_valid -> True
-  documents         -> ['LangGraph helps build stateful AI agent workflows.']
-
-== 7. see the graph ==
-  The 'invalid' edge skips over 'retrieve' entirely. That is the
-  whole point of the guard: the expensive node is only reached
-  when the cheap node said yes.
----
-config:
-  flowchart:
-    curve: linear
----
-graph TD;
-	__start__([<p>__start__</p>]):::first
-	validate(validate)
-	retrieve(retrieve)
-	generate(generate)
-	no_answer(no_answer)
-	__end__([<p>__end__</p>]):::last
-	__start__ --> validate;
-	retrieve -. &nbsp;found&nbsp; .-> generate;
-	retrieve -. &nbsp;not_found&nbsp; .-> no_answer;
-	validate -. &nbsp;invalid&nbsp; .-> no_answer;
-	validate -. &nbsp;valid&nbsp; .-> retrieve;
-	generate --> __end__;
-	no_answer --> __end__;
-	classDef default fill:#f2f0ff,line-height:1.2
-	classDef first fill-opacity:0
-	classDef last fill:#bfb6fc
+```text
+invalid: Sorry, I couldn't find relevant documents. False []
+valid: LangGraph helps build stateful AI agent workflows. True ['LangGraph helps build stateful AI agent workflows.']
 ```
 
-### The guard in front of the work
+What to notice:
 
-The guard is cheap - it reads a string and writes a bool. The node it guards is not. So the invalid branch skips it entirely: `retrieve` never ran, nothing was searched for, and nothing was paid for.
+- A node returns a `dict` state update; a routing function returns a routing decision. The distinction, in one table:
 
-The same idea one level up is a guardrail in [middleware](/langchain/12-middleware/) - the harness around the agent loop refuses the request before it costs anything.
+  | Function                | Role             | Return type                |
+  | ----------------------- | ---------------- | -------------------------- |
+  | `retrieve()`            | Node             | `dict` - a state update   |
+  | `generate_answer()`     | Node             | `dict` - a state update   |
+  | `no_answer()`           | Node             | `dict` - a state update   |
+  | `check_documents()`     | Routing function | `str` - a routing decision |
 
-### A key that only some branches write
-
-`documents` is in the state, but the invalid branch never wrote it, so it is **not in the result at all**:
-
-```
-KeyError: 'documents'
-```
-
-That is what `result["documents"]` raises on the invalid path. The graph is not wrong - the node that owns that key simply did not run.
-
-So read a key that only some branches write with `result.get("documents", [])`, or declare it `NotRequired`. A `TypedDict` is a promise about the shape of the state, and a key that only one branch writes breaks that promise.
-
-The graph, drawn:
-
-```mermaid
-graph TD;
-	__start__([<p>__start__</p>]):::first
-	validate(validate)
-	retrieve(retrieve)
-	generate(generate)
-	no_answer(no_answer)
-	__end__([<p>__end__</p>]):::last
-	__start__ --> validate;
-	retrieve -. &nbsp;found&nbsp; .-> generate;
-	retrieve -. &nbsp;not_found&nbsp; .-> no_answer;
-	validate -. &nbsp;invalid&nbsp; .-> no_answer;
-	validate -. &nbsp;valid&nbsp; .-> retrieve;
-	generate --> __end__;
-	no_answer --> __end__;
-	classDef default fill:#f2f0ff,line-height:1.2
-	classDef first fill-opacity:0
-	classDef last fill:#bfb6fc
-```
+  A node changes the state; a routing function changes the path.
+- **The guard is cheap** - it reads a string and writes a bool - and it runs before anything expensive. On the invalid branch `retrieve` never ran, nothing was searched for, and nothing was paid for.
+- **A key that only some branches write is missing from the result.** `documents` is in the state, but the invalid branch never wrote it, so `result["documents"]` raises `KeyError: 'documents'`. The graph is not wrong - the node that owns that key simply did not run. Read it with `result.get("documents", [])`, or declare it `NotRequired`.
+- The same guard idea one level up is a guardrail in [middleware](/langchain/12-middleware/) - the harness around the agent loop refuses the request before it costs anything.
 
 ### A routing function does not have to return a string
 
@@ -804,6 +488,28 @@ So the rule has three parts, not two:
 - **Conditional routing function** - returns a routing decision.
 - **`Command`** - returns both, in one value.
 
+The graph, drawn:
+
+```mermaid
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	validate(validate)
+	retrieve(retrieve)
+	generate(generate)
+	no_answer(no_answer)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> validate;
+	retrieve -. &nbsp;found&nbsp; .-> generate;
+	retrieve -. &nbsp;not_found&nbsp; .-> no_answer;
+	validate -. &nbsp;invalid&nbsp; .-> no_answer;
+	validate -. &nbsp;valid&nbsp; .-> retrieve;
+	generate --> __end__;
+	no_answer --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
+
 ### Test it yourself
 
 Suppose you change `check_documents()` to this, and leave `add_conditional_edges()` exactly as it is:
@@ -829,289 +535,150 @@ def check_documents(state: State) -> dict:
 </div>
 
 <script>
-	(() => {{
+	(() => {
 		const quiz = document.querySelector('.quiz');
 		if (!quiz) return;
 		const answers = quiz.dataset.answers.split(',');
 		const questions = [...quiz.querySelectorAll('.quiz__q')];
 		const count = quiz.querySelector('.quiz__count');
 		const score = quiz.querySelector('.quiz__score');
-		const updateCount = () => {{
+		const updateCount = () => {
 			const answered = questions.filter((q) => q.querySelector('input:checked')).length;
-			count.textContent = `${{answered}}/${{questions.length}} answered`;
-		}};
+			count.textContent = `${answered}/${questions.length} answered`;
+		};
 		quiz.addEventListener('change', updateCount);
-		quiz.querySelector('.quiz__check').addEventListener('click', () => {{
+		quiz.querySelector('.quiz__check').addEventListener('click', () => {
 			let correct = 0;
-			questions.forEach((q, i) => {{
+			questions.forEach((q, i) => {
 				const picked = q.querySelector('input:checked');
 				const ok = picked !== null && picked.value === answers[i];
 				if (ok) correct += 1;
 				q.dataset.result = picked ? (ok ? 'correct' : 'wrong') : 'unanswered';
-			}});
+			});
 			score.hidden = false;
-			score.textContent = `${{correct}}/${{questions.length}} correct. The answer is explained below.`;
-		}});
+			score.textContent = `${correct}/${questions.length} correct. The answer is explained below.`;
+		});
 		updateCount();
-	}})();
+	})();
 </script>
 
 **The answer is B.** The returned value is used as a lookup key in the path map, and a dictionary cannot be a key - so the graph dies before it routes anywhere:
 
-```
+```text
 TypeError: unhashable type: 'dict'
 ```
 
 Which is the point of the whole distinction. A dictionary in the wrong slot is not a state update that LangGraph quietly ignores; it is an error, raised the first time the graph runs.
 
----
-
-## 5. Patterns worth copying
-
-Two shapes come up in every real graph: a loop that has to stop, and a check that has to run before the expensive work.
-
-The script - `course/15_graph/03_retry_loop.py`:
-
-```bash
-uv run python course/15_graph/03_retry_loop.py
-```
+<details>
+<summary>Full runnable script: <code>04_guard_node.py</code></summary>
 
 ```python
-"""A loop the graph ends itself: counting the attempts in the state.
-
-    uv run python course/15_graph/03_retry_loop.py
-"""
-
-from __future__ import annotations
-
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-# A tiny corpus to search, so the lesson is about the loop and not about
-# retrieval.
 DOCUMENTS = [
     "Kubernetes is a container orchestration platform.",
     "Docker is used to containerize applications.",
     "LangGraph helps build stateful AI agent workflows.",
 ]
 
-# Words that appear in every document and would match all of them.
-STOPWORDS = {"what", "is", "a", "the", "do", "you", "tell", "me", "about"}
-
-# How many times the graph tries before it gives up.
-MAX_ATTEMPTS = 2
-
-
 class State(TypedDict):
-    """What the graph carries from node to node.
-
-    `attempts` and `found` are NotRequired because the first node has to be
-    able to read them before anything has written them. `state.get()` is how
-    you read a key that might not be there yet.
-    """
-
     question: str
     documents: list[str]
     answer: str
-    attempts: NotRequired[int]
-    found: NotRequired[bool]
+    question_is_valid: bool
 
-
+def validate_question(state: State) -> dict:
+    return {"question_is_valid": bool(state["question"].strip())}
+def route_validation(state: State) -> str:
+    return "valid" if state["question_is_valid"] else "invalid"
 def retrieve(state: State) -> dict:
-    """Look for documents that match the question.
+    words = state["question"].lower().split()
+    matches = [d for d in DOCUMENTS if any(w in d.lower() for w in words)]
+    return {"documents": matches}
+def check_documents(state: State) -> str:
+    return "found" if state["documents"] else "not_found"
+def generate_answer(state: State) -> dict:
+    return {"answer": "Based on the documents:\n" + "\n".join(state["documents"])}
+def no_answer(state: State) -> dict:
+    return {"answer": "Sorry, I couldn't find relevant documents."}
 
-    The counter goes up on every call, including the successful one, so it
-    counts attempts rather than retries. That is why the field is called
-    `attempts` and not `retry_count`.
-    """
-    attempts = state.get("attempts", 0) + 1
+builder = StateGraph(State)
+builder.add_node("validate", validate_question)
+builder.add_node("retrieve", retrieve)
+builder.add_node("generate", generate_answer)
+builder.add_node("no_answer", no_answer)
+builder.add_edge(START, "validate")
+builder.add_conditional_edges(
+    "validate", route_validation, {"valid": "retrieve", "invalid": "no_answer"}
+)
+builder.add_conditional_edges(
+    "retrieve", check_documents, {"found": "generate", "not_found": "no_answer"}
+)
+builder.add_edge("generate", END)
+builder.add_edge("no_answer", END)
+graph = builder.compile()
 
-    # The question words, minus the ones that match everything.
-    words = set(state["question"].lower().split()) - STOPWORDS
+invalid = graph.invoke({"question": ""})
+print("invalid:", invalid["answer"], invalid["question_is_valid"], invalid.get("documents", []))
+assert invalid["question_is_valid"] is False
+assert "documents" not in invalid  # retrieve never ran
 
-    matches: list[str] = []
-    for document in DOCUMENTS:
-        for word in words:
-            if word in document.lower():
-                matches.append(document)
-                break
+valid = graph.invoke({"question": "langgraph"})
+print("valid:", valid["answer"].splitlines()[1], valid["question_is_valid"], valid["documents"])
+assert valid["question_is_valid"] is True
+assert valid["documents"] == ["LangGraph helps build stateful AI agent workflows."]
+```
 
-    return {"documents": matches, "found": bool(matches), "attempts": attempts}
+</details>
 
+---
 
-def reply(state: State) -> dict:
-    """Answer with what was found, or say that there was nothing."""
-    if state.get("found", False):
-        return {"answer": "\n".join(state["documents"])}
-    return {"answer": "No answer found"}
+## 6. Patterns worth copying
 
+Two shapes come up in every real graph: a loop that has to stop, and a check that has to run before the expensive work.
 
+`05_retry_loop.py` — focus on the routing function that counts attempts and ends the loop:
+
+```python
 def check_attempts(state: State) -> str:
-    """Decide whether to try again, to answer, or to give up.
-
-    This is a routing function, not a node: it returns the name of the next
-    node and never updates the state.
-    """
     if state.get("found", False):
         return "found"
-
     if state.get("attempts", 0) < MAX_ATTEMPTS:
         return "retry"
-
     return "exhausted"
 
-
-def main() -> None:
-    # --- 1. the state -------------------------------------------------------------
-    print("== 1. the state ==")
-    print("  fields ->", list(State.__annotations__.keys()))
-    print("  'attempts' is NotRequired. The first node reads it before")
-    print("  anything has written it, so state.get('attempts', 0) is the")
-    print("  safe way to read it.")
-
-    # --- 2. the node --------------------------------------------------------------
-    print("\n== 2. the node ==")
-    print("  'retrieve' does the work and counts the attempt.")
-    print("  It returns a partial update - three keys, not the whole state.")
-
-    # --- 3. the routing function --------------------------------------------------
-    print("\n== 3. the routing function ==")
-    print("  check_attempts() returns a node name, not a state update.")
-    print("  'retry' sends the graph back to 'retrieve'. That is the loop.")
-
-    # --- 4. the graph -------------------------------------------------------------
-    print("\n== 4. the graph ==")
-    builder = StateGraph(State)
-    builder.add_node("retrieve", retrieve)
-    builder.add_node("reply", reply)
-    builder.add_edge(START, "retrieve")
-    builder.add_conditional_edges(
-        "retrieve",
-        check_attempts,
-        {
-            "found": "reply",
-            "retry": "retrieve",
-            "exhausted": "reply",
-        },
-    )
-    builder.add_edge("reply", END)
-    graph = builder.compile()
-    print("  type ->", type(graph).__name__)
-
-    # --- 5. a question that matches ------------------------------------------------
-    print("\n== 5. a question that matches ==")
-    result = graph.invoke({"question": "docker"})
-    print("  answer   ->", result["answer"])
-    print("  attempts ->", result["attempts"])
-    print("  found    ->", result["found"])
-    print("  One attempt. The route was 'found', and the graph went to")
-    print("  'reply'.")
-
-    # --- 6. a question that does not match -------------------------------------------
-    print("\n== 6. a question that does not match ==")
-    result = graph.invoke({"question": "rust"})
-    print("  answer   ->", result["answer"])
-    print("  attempts ->", result["attempts"])
-    print("  found    ->", result["found"])
-    print("  The route was 'retry', so 'retrieve' ran again. The second")
-    print("  attempt hit MAX_ATTEMPTS, the route became 'exhausted', and")
-    print("  the graph stopped. The state ended the loop - not the")
-    print("  recursion limit.")
-
-    # --- 7. see the graph ------------------------------------------------------------
-    print("\n== 7. see the graph ==")
-    print("  The edge back into 'retrieve' is the loop. Note that there is")
-    print("  no 'found' edge: 'found' and 'exhausted' both point at 'reply',")
-    print("  so LangGraph builds one edge and keeps the alphabetically")
-    print("  first label.")
-    print("  The conditional edges in the graph:")
-    for edge in graph.get_graph().edges:
-        if edge.conditional:
-            print(f"    {edge.source} -> {edge.target}  ({edge.data})")
-    print(graph.get_graph().draw_mermaid())
-
-
-if __name__ == "__main__":
-    main()
+builder.add_conditional_edges(
+    "retrieve",
+    check_attempts,
+    {"found": "reply", "retry": "retrieve", "exhausted": "reply"},
+)
 ```
 
-Two things to take from it.
+Expected output (`uv run 05_retry_loop.py`, no API key needed, full script below):
 
-**The counter goes up on every call, including the successful one.** So it counts **attempts**, not retries - which is why the field is named `attempts` and not `retry_count`. A name that lies is a bug waiting for the next reader.
-
-**`"retry": "retrieve"` is the whole mechanism.** The graph goes back to the node it just ran, and the counter is what stops it.
-
-```
-== 1. the state ==
-  fields -> ['question', 'documents', 'answer', 'attempts', 'found']
-  'attempts' is NotRequired. The first node reads it before
-  anything has written it, so state.get('attempts', 0) is the
-  safe way to read it.
-
-== 2. the node ==
-  'retrieve' does the work and counts the attempt.
-  It returns a partial update - three keys, not the whole state.
-
-== 3. the routing function ==
-  check_attempts() returns a node name, not a state update.
-  'retry' sends the graph back to 'retrieve'. That is the loop.
-
-== 4. the graph ==
-  type -> CompiledStateGraph
-
-== 5. a question that matches ==
-  answer   -> Docker is used to containerize applications.
-  attempts -> 1
-  found    -> True
-  One attempt. The route was 'found', and the graph went to
-  'reply'.
-
-== 6. a question that does not match ==
-  answer   -> No answer found
-  attempts -> 2
-  found    -> False
-  The route was 'retry', so 'retrieve' ran again. The second
-  attempt hit MAX_ATTEMPTS, the route became 'exhausted', and
-  the graph stopped. The state ended the loop - not the
-  recursion limit.
-
-== 7. see the graph ==
-  The edge back into 'retrieve' is the loop. Note that there is
-  no 'found' edge: 'found' and 'exhausted' both point at 'reply',
-  so LangGraph builds one edge and keeps the alphabetically
-  first label.
-  The conditional edges in the graph:
-    retrieve -> reply  (exhausted)
-    retrieve -> retrieve  (retry)
----
-config:
-  flowchart:
-    curve: linear
----
-graph TD;
-	__start__([<p>__start__</p>]):::first
-	retrieve(retrieve)
-	reply(reply)
-	__end__([<p>__end__</p>]):::last
-	__start__ --> retrieve;
-	retrieve -. &nbsp;exhausted&nbsp; .-> reply;
-	reply --> __end__;
-	retrieve -. &nbsp;retry&nbsp; .-> retrieve;
-	classDef default fill:#f2f0ff,line-height:1.2
-	classDef first fill-opacity:0
-	classDef last fill:#bfb6fc
+```text
+matched: Docker is used to containerize applications. 1 True
+missed: No answer found 2 False
+edge: retrieve -> reply (exhausted)
+edge: retrieve -> retrieve (retry)
 ```
 
-**The state ended the loop, not the recursion limit.** The `GraphRecursionError` is the backstop for a loop you forgot to close, not the plan.
+What to notice:
 
-At the agent level you get this for free: `ModelRetryMiddleware` and `ToolRetryMiddleware` do the counting for you - see [middleware](/langchain/12-middleware/).
+- **The counter goes up on every call, including the successful one.** So it counts **attempts**, not retries - which is why the field is named `attempts` and not `retry_count`. A name that lies is a bug waiting for the next reader.
+- **`"retry": "retrieve"` is the whole mechanism.** The graph goes back to the node it just ran, and the counter is what stops it.
+- **The state ended the loop, not the recursion limit.** `GraphRecursionError` is the backstop for a loop you forgot to close, not the plan.
+- `attempts` and `found` are `NotRequired`, because the first node reads them before anything has written them; `state.get(...)` is the safe way to read them.
+- At the agent level you get this for free: `ModelRetryMiddleware` and `ToolRetryMiddleware` do the counting for you - see [middleware](/langchain/12-middleware/).
 
 ### When the diagram hides a branch
 
 The retry graph has three routes and two conditional edges:
 
-```
+```text
   The conditional edges in the graph:
     retrieve -> reply  (exhausted)
     retrieve -> retrieve  (retry)
@@ -1142,9 +709,74 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
+<details>
+<summary>Full runnable script: <code>05_retry_loop.py</code></summary>
+
+```python
+from typing import NotRequired, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+DOCUMENTS = [
+    "Kubernetes is a container orchestration platform.",
+    "Docker is used to containerize applications.",
+    "LangGraph helps build stateful AI agent workflows.",
+]
+STOPWORDS = {"what", "is", "a", "the"}
+MAX_ATTEMPTS = 2
+
+class State(TypedDict):
+    question: str
+    documents: list[str]
+    answer: str
+    attempts: NotRequired[int]
+    found: NotRequired[bool]
+def retrieve(state: State) -> dict:
+    attempts = state.get("attempts", 0) + 1
+    words = set(state["question"].lower().split()) - STOPWORDS
+    matches = [d for d in DOCUMENTS if any(w in d.lower() for w in words)]
+    return {"documents": matches, "found": bool(matches), "attempts": attempts}
+def reply(state: State) -> dict:
+    if state.get("found", False):
+        return {"answer": "\n".join(state["documents"])}
+    return {"answer": "No answer found"}
+def check_attempts(state: State) -> str:
+    if state.get("found", False):
+        return "found"
+    if state.get("attempts", 0) < MAX_ATTEMPTS:
+        return "retry"
+    return "exhausted"
+
+builder = StateGraph(State)
+builder.add_node("retrieve", retrieve)
+builder.add_node("reply", reply)
+builder.add_edge(START, "retrieve")
+builder.add_conditional_edges(
+    "retrieve",
+    check_attempts,
+    {"found": "reply", "retry": "retrieve", "exhausted": "reply"},
+)
+builder.add_edge("reply", END)
+graph = builder.compile()
+
+matched = graph.invoke({"question": "docker"})
+print("matched:", matched["answer"], matched["attempts"], matched["found"])
+assert matched["attempts"] == 1 and matched["found"] is True
+
+missed = graph.invoke({"question": "rust"})
+print("missed:", missed["answer"], missed["attempts"], missed["found"])
+assert missed["attempts"] == 2 and missed["found"] is False
+
+for edge in graph.get_graph().edges:
+    if edge.conditional:
+        print(f"edge: {edge.source} -> {edge.target} ({edge.data})")
+```
+
+</details>
+
 ---
 
-## What to take away
+## 7. What to take away
 
 - **A node returns a partial update,** not the whole state.
 - **A reducer decides how two writes combine.** Without one, the last write wins.

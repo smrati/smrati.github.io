@@ -1,7 +1,7 @@
 ---
 title: "LangGraph: Subgraphs and the functional API"
 description: Composing graphs - putting one graph inside another, and the functional API for when you do not need a diagram
-date: 2026-12-02
+date: 2026-12-29
 sidebar:
   order: 5
 ---
@@ -10,159 +10,147 @@ sidebar:
 
 > **Audience:** Anyone who has got a graph that is too big to hold in their head.
 
-Part of the [LangGraph course](/langgraph/00-course-map/). The graph itself is covered in [the API lesson](/langgraph/15-langgraph/).
+Part of the [LangGraph course](/langgraph/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
-Two scripts in `course/17_subgraphs/`. **Every lesson below shows the whole script**, so you can copy one block into a file and run it - the command is printed above it. Each script prints numbered sections and labels its own output, so running it teaches the lesson without you having to read the article first.
+The graph itself is covered in [the API lesson](/langgraph/15-langgraph/). This lesson covers two ways to compose workflows: putting a compiled graph inside another graph, and the functional API for plain sequences of calls.
 
 ---
 
 ## Table of Contents
 
-1. [A graph inside a graph](#1-a-graph-inside-a-graph)
-2. [The functional API](#2-the-functional-api)
+1. [Setup](#1-setup)
+2. [A graph inside a graph](#2-a-graph-inside-a-graph)
+3. [The functional API](#3-the-functional-api)
+4. [What to take away](#4-what-to-take-away)
 
 ---
 
-## 1. A graph inside a graph
+## 1. Setup
 
-The script - `course/17_subgraphs/00_subgraph.py`:
+### Prerequisites
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
+- **No API key or model endpoint is needed.** Both examples run local LangGraph workflows with mock data and no model calls.
+
+### Install dependencies
 
 ```bash
-uv run python course/17_subgraphs/00_subgraph.py
+uv init langgraph-composition-demo
+cd langgraph-composition-demo
+uv add langgraph
 ```
 
+:::caution
+These lessons need no `.env` file and no API key. If you extend an example to call a model, keep credentials in `.env` and never commit that file or paste a real key into code.
+:::
+
+:::note
+Expected outputs below were captured from actual runs of the full scripts. The parallel timing in the functional API example varies slightly between runs; the script asserts only stable facts. Focus snippets assume imports and helpers defined in the full script in the same section.
+:::
+
+---
+
+## 2. A graph inside a graph
+
+`01_subgraph.py` — focus on adding a compiled child graph as a node in the parent:
+
 ```python
-"""Subgraphs: putting one graph inside another.
+child = StateGraph(ChildState)
+child.add_node("count_characters", count_characters)
+child.add_edge(START, "count_characters")
+child.add_edge("count_characters", END)
 
-    uv run python course/17_subgraphs/00_subgraph.py
-"""
+parent = StateGraph(ParentState)
+parent.add_node("count_characters", child.compile())
+parent.add_node("judge", judge)
+parent.add_edge(START, "count_characters")
+parent.add_edge("count_characters", "judge")
+parent.add_edge("judge", END)
+```
 
-from __future__ import annotations
+Expected output (`uv run 01_subgraph.py`, no API key needed, full script below):
 
+```text
+length: 11
+verdict: short
+length: 34
+verdict: long
+```
+
+What to notice:
+
+- **A compiled graph is a node.** Compile the child before adding it - the error if you forget is unhelpful:
+
+  ```text
+  TypeError: Expected a Runnable, callable or dict.Instead got an unsupported type: <class 'langgraph.graph.state.StateGraph'>
+  ```
+
+- **The child's state keys must exist in the parent's state.** The child reads and writes the parent's keys, so `text` and `length` are shared, while `verdict` stays in the parent.
+- **A subgraph is a reusable unit with its own state and its own checkpoints.** It can be tested on its own, deployed on its own, and reasoned about without reading the whole parent.
+
+<details>
+<summary>Full runnable script: <code>01_subgraph.py</code></summary>
+
+```python
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 
 class ChildState(TypedDict):
-    """The child's own state."""
-
     text: str
     length: int
 
 
 class ParentState(TypedDict):
-    """The parent's state."""
-
     text: str
     length: int
     verdict: str
 
 
 def count_characters(state: ChildState) -> dict:
-    """The child's one node."""
     return {"length": len(state["text"])}
 
 
-def child_graph() -> StateGraph:
-    """A small graph of its own."""
-    builder = StateGraph(ChildState)
-    builder.add_node("count_characters", count_characters)
-    builder.add_edge(START, "count_characters")
-    builder.add_edge("count_characters", END)
-    return builder
-
-
 def judge(state: ParentState) -> dict:
-    """The parent's own node."""
     verdict = "long" if state["length"] > 20 else "short"
     return {"verdict": verdict}
 
 
-def main() -> None:
-    # --- 1. a graph inside a graph -----------------------------------------------
-    print("== 1. a graph inside a graph ==")
-    builder = StateGraph(ParentState)
-    # A compiled graph is a node. Compile the child before adding it.
-    builder.add_node("count_characters", child_graph().compile())
-    builder.add_node("judge", judge)
-    builder.add_edge(START, "count_characters")
-    builder.add_edge("count_characters", "judge")
-    builder.add_edge("judge", END)
-    graph = builder.compile()
-    print("  type ->", type(graph).__name__)
-    print("  add_node takes a node or a whole compiled graph. A compiled")
-    print("  graph is a node.")
+child = StateGraph(ChildState)
+child.add_node("count_characters", count_characters)
+child.add_edge(START, "count_characters")
+child.add_edge("count_characters", END)
 
-    # --- 2. run it ----------------------------------------------------------------
-    print("\n== 2. run it ==")
-    result = graph.invoke({"text": "hello world", "length": 0, "verdict": ""})
-    print("  length ->", result["length"])
-    print("  verdict ->", result["verdict"])
+parent = StateGraph(ParentState)
+parent.add_node("count_characters", child.compile())
+parent.add_node("judge", judge)
+parent.add_edge(START, "count_characters")
+parent.add_edge("count_characters", "judge")
+parent.add_edge("judge", END)
+graph = parent.compile()
 
-    # --- 3. a different text ------------------------------------------------------
-    print("\n== 3. a different text ==")
-    result = graph.invoke({"text": "a much longer sentence than before", "length": 0, "verdict": ""})
-    print("  length ->", result["length"])
-    print("  verdict ->", result["verdict"])
+short = graph.invoke({"text": "hello world", "length": 0, "verdict": ""})
+print("length:", short["length"])
+print("verdict:", short["verdict"])
+assert short["length"] == 11
+assert short["verdict"] == "short"
 
-    # --- 4. why bother ---------------------------------------------------------------
-    print("\n== 4. why bother ==")
-    print("  A subgraph is a reusable unit with its own state and its own")
-    print("  checkpoints. It can be tested on its own, deployed on its own,")
-    print("  and reasoned about without reading the whole parent.")
-
-    # --- 5. the state has to line up --------------------------------------------------
-    print("\n== 5. the state has to line up ==")
-    print("  The child's state keys must exist in the parent's state. The")
-    print("  child reads and writes the parent's keys, so 'text' and")
-    print("  'length' are shared, while 'verdict' stays in the parent.")
-
-
-if __name__ == "__main__":
-    main()
+long = graph.invoke(
+    {"text": "a much longer sentence than before", "length": 0, "verdict": ""}
+)
+print("length:", long["length"])
+print("verdict:", long["verdict"])
+assert long["length"] == 34
+assert long["verdict"] == "long"
 ```
 
-Three things to take from it.
-
-**A compiled graph is a node.** Compile the child before adding it - the error if you forget is unhelpful:
-
-```
-TypeError: Expected a Runnable, callable or dict.Instead got an unsupported type: <class 'langgraph.graph.state.StateGraph'>
-```
-
-**The child's state keys must exist in the parent's state.** The child reads and writes the parent's keys, so `text` and `length` are shared, while `verdict` stays in the parent.
-
-**A subgraph is a reusable unit with its own state and its own checkpoints.** It can be tested on its own, deployed on its own, and reasoned about without reading the whole parent.
-
-```
-== 1. a graph inside a graph ==
-  type -> CompiledStateGraph
-  add_node takes a node or a whole compiled graph. A compiled
-  graph is a node.
-
-== 2. run it ==
-  length -> 11
-  verdict -> short
-
-== 3. a different text ==
-  length -> 34
-  verdict -> long
-
-== 4. why bother ==
-  A subgraph is a reusable unit with its own state and its own
-  checkpoints. It can be tested on its own, deployed on its own,
-  and reasoned about without reading the whole parent.
-
-== 5. the state has to line up ==
-  The child's state keys must exist in the parent's state. The
-  child reads and writes the parent's keys, so 'text' and
-  'length' are shared, while 'verdict' stays in the parent.
-```
+</details>
 
 ---
 
-## 2. The functional API
+## 3. The functional API
 
 There are two ways to build a workflow.
 
@@ -175,140 +163,89 @@ There are two ways to build a workflow.
 
 **Use the functional API when the work is a sequence of calls. Use the graph API when you need explicit branching or cycles.**
 
-The script - `course/17_subgraphs/01_functional.py`:
-
-```bash
-uv run python course/17_subgraphs/01_functional.py
-```
+`02_functional.py` — focus on `@task` returning a future and `@entrypoint` reading it with `.result()`:
 
 ```python
-"""The functional API: tasks instead of nodes.
+@task
+def double(value: int) -> int:
+    return value * 2
 
-    uv run python course/17_subgraphs/01_functional.py
-"""
+@entrypoint()
+def workflow(values: list[int]) -> list[int]:
+    futures = [double(value) for value in values]
+    return [future.result() for future in futures]
 
-from __future__ import annotations
+results = workflow.invoke([1, 2, 3])
+```
+
+Expected output (`uv run 02_functional.py`, wall-clock timing varies between runs, full script below):
+
+```text
+results: [2, 4, 6]
+parallel results: [1, 2, 3, 4]
+4 tasks x 0.3s took 0.31s
+```
+
+What to notice:
+
+- **Calling a task does not give you a value.** It gives you a **future**, and you read the value with `.result()`.
+- **Independent tasks run in parallel.** Four tasks of 0.3 seconds each finish well under the 1.2 second sequential total, because they run at the same time. The printed elapsed time varies slightly between runs; the script asserts only that results are correct and elapsed time is under 1.2s.
+- **What you give up:** the functional API has no nodes to name, so there is nothing for a human to look at in a diagram. For a complex workflow, the graph API is easier to reason about and easier to hand to the next person.
+
+<details>
+<summary>Full runnable script: <code>02_functional.py</code></summary>
+
+```python
+import time
 
 from langgraph.func import entrypoint, task
 
 
 @task
 def double(value: int) -> int:
-    """A task is a plain function that can be run in parallel."""
     return value * 2
 
 
 @task
-def add_ten(value: int) -> int:
-    """Another task."""
-    return value + 10
+def slow(value: int) -> int:
+    time.sleep(0.3)
+    return value
 
 
 @entrypoint()
 def workflow(values: list[int]) -> list[int]:
-    """An entrypoint is the graph. Tasks run inside it."""
-    doubled = [double(value) for value in values]
-    return [result.result() for result in doubled]
+    futures = [double(value) for value in values]
+    return [future.result() for future in futures]
 
 
-def main() -> None:
-    # --- 1. two APIs ---------------------------------------------------------------
-    print("== 1. two APIs ==")
-    print("  Graph API    : you draw the nodes and the edges.")
-    print("  Functional API: you write functions, and the call graph is")
-    print("                 inferred from the calls.")
-    print("  Use the functional API when the work is a sequence of calls.")
-    print("  Use the graph API when you need explicit branching or cycles.")
-
-    # --- 2. a task -----------------------------------------------------------------
-    print("\n== 2. a task ==")
-    print("  @task marks a function as a step. Calling it returns a future,")
-    print("  not a value. You read the value with .result().")
-
-    # --- 3. an entrypoint ------------------------------------------------------------
-    print("\n== 3. an entrypoint ==")
-    results = workflow.invoke([1, 2, 3])
-    print("  results ->", results)
-    print("  Each value was doubled. The tasks ran, and the results came")
-    print("  back in order.")
-
-    # --- 4. tasks run in parallel -------------------------------------------------------
-    print("\n== 4. tasks run in parallel ==")
-    import time
-
-    @task
-    def slow(value: int) -> int:
-        time.sleep(0.3)
-        return value
-
-    @entrypoint()
-    def parallel_workflow(values: list[int]) -> list[int]:
-        futures = [slow(value) for value in values]
-        return [future.result() for future in futures]
-
-    start = time.time()
-    parallel_workflow.invoke([1, 2, 3, 4])
-    elapsed = time.time() - start
-    print(f"  4 tasks x 0.3s took {elapsed:.2f}s")
-    print("  Four tasks of 0.3s each took under 0.6s, because they ran")
-    print("  at the same time.")
-
-    # --- 5. what you give up ------------------------------------------------------------
-    print("\n== 5. what you give up ==")
-    print("  The functional API has no nodes to name, so there is nothing")
-    print("  for a human to look at in a diagram. For a complex workflow,")
-    print("  the graph API is easier to reason about.")
+@entrypoint()
+def parallel_workflow(values: list[int]) -> list[int]:
+    futures = [slow(value) for value in values]
+    return [future.result() for future in futures]
 
 
-if __name__ == "__main__":
-    main()
+results = workflow.invoke([1, 2, 3])
+print("results:", results)
+assert results == [2, 4, 6]
+
+start = time.time()
+parallel_results = parallel_workflow.invoke([1, 2, 3, 4])
+elapsed = time.time() - start
+print("parallel results:", parallel_results)
+print(f"4 tasks x 0.3s took {elapsed:.2f}s")
+assert parallel_results == [1, 2, 3, 4]
+assert elapsed < 1.2  # well under 4 x 0.3s, so tasks ran concurrently
 ```
 
-Two things to take from it.
-
-**Calling a task does not give you a value.** It gives you a **future**, and you read the value with `.result()`.
-
-**Independent tasks run in parallel.** Four tasks of 0.3 seconds each took 0.31 seconds, because they ran at the same time. That is the whole reason the functional API exists - the call graph is inferred, and independent calls run concurrently.
-
-```
-== 1. two APIs ==
-  Graph API    : you draw the nodes and the edges.
-  Functional API: you write functions, and the call graph is
-                 inferred from the calls.
-  Use the functional API when the work is a sequence of calls.
-  Use the graph API when you need explicit branching or cycles.
-
-== 2. a task ==
-  @task marks a function as a step. Calling it returns a future,
-  not a value. You read the value with .result().
-
-== 3. an entrypoint ==
-  results -> [2, 4, 6]
-  Each value was doubled. The tasks ran, and the results came
-  back in order.
-
-== 4. tasks run in parallel ==
-  4 tasks x 0.3s took 0.31s
-  Four tasks of 0.3s each took under 0.6s, because they ran
-  at the same time.
-
-== 5. what you give up ==
-  The functional API has no nodes to name, so there is nothing
-  for a human to look at in a diagram. For a complex workflow,
-  the graph API is easier to reason about.
-```
-
-### What you give up
-
-The functional API has no nodes to name, so there is nothing for a human to look at in a diagram. For a complex workflow, the graph API is easier to reason about and easier to hand to the next person.
+</details>
 
 ---
 
-## What to take away
+## 4. What to take away
 
 - **A compiled graph is a node.** Compile the child before adding it to the parent.
 - **The child's state keys must exist in the parent's state.**
 - **A subgraph has its own checkpoints,** which is what makes it independently testable.
 - **`@task` returns a future;** read it with `.result()`.
-- **Independent tasks run in parallel** - four 0.3s tasks took 0.31s.
+- **Independent tasks run in parallel** - four 0.3s tasks finish in well under 1.2s.
 - **Use the functional API for sequences, the graph API for branching.**
