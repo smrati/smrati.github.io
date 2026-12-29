@@ -81,6 +81,16 @@ export default defineConfig({
 					items: [{ autogenerate: { directory: 'langgraph' } }],
 				},
 				{
+					label: 'FastMCP',
+					collapsed: true,
+					items: [{ autogenerate: { directory: 'fastmcp' } }],
+				},
+				{
+					label: 'A2A Protocol',
+					collapsed: true,
+					items: [{ autogenerate: { directory: 'a2a' } }],
+				},
+				{
 					label: 'RAG & Vector Databases',
 					collapsed: true,
 					items: [{ autogenerate: { directory: 'rag' } }],
