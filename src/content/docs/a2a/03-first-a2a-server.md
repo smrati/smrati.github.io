@@ -10,9 +10,9 @@ sidebar:
 
 > **Audience:** AI engineers who have read the protocol and Agent Card lessons and are ready to implement their first A2A server.
 
-Part of the [A2A Protocol course](/a2a/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
+Part of the [A2A Protocol course](/a2a/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable scripts are in the collapsible **Full runnable script** blocks in the same section — copy them into files, run them, and compare the output with the expected output shown above it.
 
-This tutorial builds one tiny echo agent in three steps: implement an `AgentExecutor` and run it in-process, wire an Agent Card plus `DefaultRequestHandler`, `InMemoryTaskStore` and Starlette routes and test the ASGI app without opening a port, then make the executor publish a `Task` lifecycle and read the stored task back. No model, no API key and no `.env` file are needed.
+This tutorial builds one tiny echo agent in three steps: implement an `AgentExecutor` and call it from a separate SDK client, wire an Agent Card plus `DefaultRequestHandler`, `InMemoryTaskStore` and Starlette routes into a real `uvicorn` server, then make the executor publish a `Task` lifecycle and read the stored task back through `GetTask`. No model, no API key and no `.env` file are needed.
 
 ---
 
@@ -32,7 +32,7 @@ This tutorial builds one tiny echo agent in three steps: implement an `AgentExec
 
 - Python 3.10 or newer (`a2a-sdk==1.4.1` requires `>=3.10`)
 - [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
-- **No API key, model endpoint or `.env` file is needed.** These scripts define a local echo agent and exercise it in-process with no model and no network.
+- **No API key, model endpoint or `.env` file is needed.** These scripts define a local echo agent and exercise it over HTTP between two separate local processes; no model and no external network are used.
 
 ### Install dependencies
 
@@ -49,9 +49,7 @@ These lessons need no `.env` file and no API key. If you extend an example to ca
 :::
 
 :::note
-The expected outputs below were captured from actual runs of the full scripts with `a2a-sdk==1.4.1` on Python 3.14. Each full script includes `assert` lines for deterministic verification. Focus snippets are excerpts from the same section's full script and assume its imports, `card`, `handler`, `app` and helper definitions.
-
-The test servers run in-process: `starlette.testclient.TestClient` drives the ASGI app directly, so no port is bound and no `uvicorn` process is left running. The Agent Card advertises the local placeholder URL `http://testserver` and the JSON-RPC endpoint at `/`. Task IDs, context IDs, message IDs and timestamps are randomly generated; they are never printed, and assertions check only stable fields. `InMemoryTaskStore` stores tasks in process memory only, so they disappear when the process exits. To serve a real process, run the same Starlette `app` with `uvicorn` (for example `uvicorn server:app --host 127.0.0.1 --port 9999`) and change the `AgentInterface` URL to `http://127.0.0.1:9999`.
+The expected outputs below were captured from actual runs of the full scripts with `a2a-sdk==1.4.1` on Python 3.14. Every serving example is a pair of files run as separate processes: start `01_executor_server.py` (and likewise `02_starlette_server.py` or `03_task_executor_server.py`) in terminal 1 and the matching `*_client.py` in terminal 2. A real A2A server and client are separate services and often separate projects; for these tutorials both files live in the same demo project so you do not need two `uv` projects. The server reads `PORT` (default `8000`), binds `127.0.0.1`, and serves the Agent Card at `/.well-known/agent-card.json` and JSON-RPC at `/`. The client reads `A2A_BASE_URL` (default `http://127.0.0.1:8000`), resolves the card and calls the server over HTTP. Each full script includes `assert` lines for deterministic verification. Task IDs, context IDs, message IDs and timestamps are randomly generated; they are never printed, and assertions check only stable fields. `InMemoryTaskStore` stores tasks in process memory only, so they disappear when the server process exits, and server startup/access logs stay in the server terminal. Focus snippets are excerpts from the same section's full server script and assume its imports and helper definitions.
 :::
 
 ---
@@ -65,9 +63,9 @@ The `AgentExecutor` is where your agent logic lives. The SDK's request handler d
 
 An executor has two async methods: `execute(context, event_queue)` runs the request, and `cancel(context, event_queue)` handles a cancellation request. For an immediate answer, enqueue a single `Message`; for tracked work, enqueue a `Task` first and then publish task updates. Do not mix the two modes in one execution — the framework rejects a `Message` after task mode has started.
 
-The official [Agent Executor tutorial](https://a2a-protocol.org/latest/tutorials/python/4-agent-executor/) shows the same two-method shape. Here we run the executor directly with a hand-built `RequestContext` and a tiny `EventQueue` subclass that records events, so no server is involved yet. In a real server the request handler creates the queue and consumes the events.
+The official [Agent Executor tutorial](https://a2a-protocol.org/latest/tutorials/python/4-agent-executor/) shows the same two-method shape. The full example below runs the executor inside a real A2A server: `01_executor_server.py` builds the Agent Card, request handler, routes and `uvicorn` app, while `01_executor_client.py` resolves the card and sends `ping` from a separate terminal. In a real server the request handler creates the queue, populates `RequestContext` from the incoming request and consumes the events.
 
-`01_executor_basics.py` — focus on implementing `execute` and `cancel` on `AgentExecutor`:
+`01_executor_server.py` — focus on implementing `execute` and `cancel` on `AgentExecutor`:
 
 ```python
 class EchoExecutor(AgentExecutor):
@@ -84,13 +82,12 @@ class EchoExecutor(AgentExecutor):
         return
 ```
 
-Expected output (`uv run 01_executor_basics.py`, no API key needed, deterministic except generated IDs which are not printed, full script below):
+Expected output (terminal 1: uv run 01_executor_server.py; terminal 2: uv run 01_executor_client.py — no API key needed, deterministic except generated IDs which are not printed, full scripts below):
 
 ```text
-events: 1
-type: Message
-role: ROLE_AGENT
-text: echo: ping
+result type: Message
+result role: ROLE_AGENT
+result text: echo: ping
 ids_present: True
 ```
 
@@ -98,22 +95,30 @@ What to notice:
 
 - **`execute()` publishes events; it returns `None`.** The reply is the `Message` passed to `event_queue.enqueue_event()`, not a return value. The handler waits for that first event before answering the client.
 - **An immediate reply is one `Message`.** `new_text_message()` creates a `Message` with a fresh `message_id` and a single text `Part`. We copy `task_id` and `context_id` from the `RequestContext` so the reply stays correlated with the request.
-- **`RequestContext` fills in missing IDs.** Constructing it with a `SendMessageRequest` generates `task_id` and `context_id` if the user message did not carry them; the printed values are never shown because they are random UUIDs.
+- **`RequestContext` fills in missing IDs.** The handler builds it from the incoming `SendMessageRequest` and generates `task_id` and `context_id` if the user message did not carry them; the printed values are never shown because they are random UUIDs.
 - **`get_message_text()` reads user text safely.** It joins all text parts of the message, which is the usual entry point for an executor.
 - **`cancel()` is required.** A message-only executor can simply return; a task executor should enqueue a `TaskStatusUpdateEvent` with `TASK_STATE_CANCELED` so the cancellation is visible to the client.
-- **`RecordingQueue` implements only `enqueue_event()`.** That is the entire producer-side `EventQueue` interface an executor sees; the framework owns the consumer side.
+- **Server and client are separate processes.** `01_executor_server.py` is a complete, long-running `uvicorn` server; `01_executor_client.py` only knows the HTTP URL, resolves the Agent Card and sends a `SendMessageRequest` through `create_client`. It never imports the server app or uses an in-process transport.
 
 <details>
-<summary>Full runnable script: <code>01_executor_basics.py</code></summary>
+<summary>Full runnable script: <code>01_executor_server.py</code></summary>
 
 ```python
-import asyncio
+import os
+
+import uvicorn
+from starlette.applications import Starlette
 
 from a2a.helpers import get_message_text, new_text_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
-from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
-from a2a.types import Message, Role, SendMessageRequest
+from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.tasks import InMemoryTaskStore
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Role
+
+PORT = int(os.environ.get("PORT", "8000"))
+BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
 class EchoExecutor(AgentExecutor):
@@ -130,28 +135,70 @@ class EchoExecutor(AgentExecutor):
         return
 
 
-class RecordingQueue(EventQueue):
-    def __init__(self) -> None:
-        self.events: list[object] = []
+card = AgentCard(
+    name="Echo Agent", description="Repeats your text.", version="1.0.0",
+    supported_interfaces=[AgentInterface(
+        url=BASE_URL, protocol_binding="JSONRPC", protocol_version="1.0"
+    )],
+    capabilities=AgentCapabilities(streaming=False),
+    default_input_modes=["text/plain"], default_output_modes=["text/plain"],
+    skills=[AgentSkill(
+        id="echo", name="Echo", description="Echo the user's text.", tags=["demo"]
+    )],
+)
+handler = DefaultRequestHandler(
+    agent_executor=EchoExecutor(), task_store=InMemoryTaskStore(), agent_card=card
+)
+app = Starlette(
+    routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/")
+)
 
-    async def enqueue_event(self, event: object) -> None:
-        self.events.append(event)
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>01_executor_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.helpers import get_message_text, new_text_message
+from a2a.types import Message, Role, SendMessageRequest
+
+BASE_URL = os.environ.get("A2A_BASE_URL", "http://127.0.0.1:8000")
 
 
 async def main() -> None:
-    request = SendMessageRequest(message=new_text_message("ping", role=Role.ROLE_USER))
-    context = RequestContext(call_context=ServerCallContext(), request=request)
-    queue = RecordingQueue()
-    await EchoExecutor().execute(context, queue)
-    reply = queue.events[0]
-    assert isinstance(reply, Message)
-    assert reply.role == Role.ROLE_AGENT
-    assert get_message_text(reply) == "echo: ping"
-    print("events:", len(queue.events))
-    print("type:", type(reply).__name__)
-    print("role:", Role.Name(reply.role))
-    print("text:", get_message_text(reply))
-    print("ids_present:", bool(reply.task_id and reply.context_id and reply.message_id))
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        request = SendMessageRequest(
+            message=new_text_message("ping", role=Role.ROLE_USER)
+        )
+        async for chunk in client.send_message(request):
+            assert chunk.HasField("message")
+            reply = chunk.message
+            print("result type:", type(reply).__name__)
+            print("result role:", Role.Name(reply.role))
+            print("result text:", get_message_text(reply))
+            print(
+                "ids_present:",
+                bool(reply.task_id and reply.context_id and reply.message_id),
+            )
+            assert isinstance(reply, Message)
+            assert reply.role == Role.ROLE_AGENT
+            assert get_message_text(reply) == "echo: ping"
+            assert reply.task_id and reply.context_id and reply.message_id
+        await client.close()
 
 
 asyncio.run(main())
@@ -174,21 +221,38 @@ An A2A server is three SDK pieces plus a web framework:
 
 `create_agent_card_routes(card)` adds one `GET` route at the well-known path. `create_jsonrpc_routes(handler, "/")` adds a `POST` route at the JSON-RPC URL you choose; official examples use `/`. Mount both lists on a `Starlette(routes=...)` application. The `AgentInterface` inside the card should advertise the same URL and the `JSONRPC` binding with `protocol_version="1.0"`.
 
-A2A v1 JSON-RPC requests carry an `A2A-Version: 1.0` header. The SDK client sets it automatically; when you post raw JSON-RPC in a test you must add it yourself, because a missing header is treated as v0.3 and rejected with `VersionNotSupportedError` (`-32009`).
+A2A v1 JSON-RPC requests carry an `A2A-Version: 1.0` header. The SDK client sets it automatically; when you post raw JSON-RPC (as the client script does to show the envelope) you must add it yourself, because a missing header is treated as v0.3 and rejected with `VersionNotSupportedError` (`-32009`).
 
-`02_starlette_server.py` — focus on assembling the handler, routes and ASGI app, then fetching the card in-process:
+`02_starlette_server.py` — focus on assembling the handler, routes and ASGI app:
 
 ```python
-handler = DefaultRequestHandler(agent_executor=EchoExecutor(), task_store=InMemoryTaskStore(), agent_card=card)
-app = Starlette(routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/"))
-
-with TestClient(app) as http:
-    public = http.get("/.well-known/agent-card.json").json()
-    print("card:", public["name"], "|", public["version"])
-    print("skills:", [s["id"] for s in public["skills"]])
+handler = DefaultRequestHandler(
+    agent_executor=EchoExecutor(),
+    task_store=InMemoryTaskStore(),
+    agent_card=card,
+)
+app = Starlette(
+    routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/")
+)
 ```
 
-Expected output (`uv run 02_starlette_server.py`, no API key needed, deterministic except generated IDs which are not printed, full script below):
+`02_starlette_client.py` — focus on resolving the card and calling the server with the SDK client (assumes `http`, `BASE_URL` and the imports from the full client script):
+
+```python
+async def main() -> None:
+    async with httpx.AsyncClient(base_url=BASE_URL) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        async for chunk in client.send_message(
+            SendMessageRequest(message=new_text_message("ping", role=Role.ROLE_USER))
+        ):
+            print(Role.Name(chunk.message.role), get_message_text(chunk.message))
+```
+
+Expected output (terminal 1: uv run 02_starlette_server.py; terminal 2: uv run 02_starlette_client.py — no API key needed, deterministic except generated IDs which are not printed, full scripts below):
 
 ```text
 card: Echo Agent | 1.0.0
@@ -202,18 +266,20 @@ role: ROLE_AGENT | text: echo: ping
 What to notice:
 
 - **The same `card` object drives discovery and the handler.** `create_agent_card_routes(card)` serves it as JSON, and `DefaultRequestHandler` reads it for capability checks. The skill `echo` and the `JSONRPC` `1.0` interface survive the round trip unchanged.
-- **The JSON-RPC envelope uses v1 method names.** We post `{"jsonrpc": "2.0", "id": "SendMessage", "method": "SendMessage", "params": {"message": {...}}}` with the `A2A-Version: 1.0` header. The v1 method is `SendMessage`, not the v0.3 `message/send`.
+- **The JSON-RPC envelope uses v1 method names.** The client posts `{"jsonrpc": "2.0", "id": "SendMessage", "method": "SendMessage", "params": {"message": {...}}}` with the `A2A-Version: 1.0` header, and also sends the same request through `create_client`. The v1 method is `SendMessage`, not the v0.3 `message/send`.
 - **The response is a result wrapper, not a bare message.** `result` contains exactly one of `message` or `task`; here `result.message` holds the executor's reply with role `ROLE_AGENT` and text `echo: ping`. The server generated a task ID and context ID for the request, but we do not print them.
 - **A `Message` reply writes nothing to the task store.** `InMemoryTaskStore` is still required by `DefaultRequestHandler`, but a message-only execution finishes without creating a stored task. The next lesson returns a `Task` instead.
-- **`TestClient` exercises the real ASGI app in-process.** It sends HTTP requests through Starlette without binding a port, which keeps the script fast and cleanly exiting. For a real deployment, serve the same `app` object with `uvicorn` and update the card URL to match.
+- **The server runs as a separate process.** `02_starlette_server.py` binds `127.0.0.1:PORT` with `uvicorn`; `02_starlette_client.py` connects to `A2A_BASE_URL`, validates the card and calls the routes over real HTTP. No in-process ASGI transport is involved.
 - **Errors also travel as JSON-RPC envelopes with HTTP 200.** Malformed params, unknown methods and unknown tasks return a standard error object; [Client and tasks](/a2a/04-a2a-client-and-tasks/) shows how to inspect and handle them.
 
 <details>
 <summary>Full runnable script: <code>02_starlette_server.py</code></summary>
 
 ```python
+import os
+
+import uvicorn
 from starlette.applications import Starlette
-from starlette.testclient import TestClient
 
 from a2a.helpers import get_message_text, new_text_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -222,6 +288,9 @@ from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Role
+
+PORT = int(os.environ.get("PORT", "8000"))
+BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
 class EchoExecutor(AgentExecutor):
@@ -240,37 +309,86 @@ class EchoExecutor(AgentExecutor):
 
 card = AgentCard(
     name="Echo Agent", description="Repeats your text.", version="1.0.0",
-    supported_interfaces=[AgentInterface(url="http://testserver", protocol_binding="JSONRPC", protocol_version="1.0")],
+    supported_interfaces=[AgentInterface(
+        url=BASE_URL, protocol_binding="JSONRPC", protocol_version="1.0"
+    )],
     capabilities=AgentCapabilities(streaming=False),
     default_input_modes=["text/plain"], default_output_modes=["text/plain"],
-    skills=[AgentSkill(id="echo", name="Echo", description="Echo the user's text.", tags=["demo"])],
+    skills=[AgentSkill(
+        id="echo", name="Echo", description="Echo the user's text.", tags=["demo"]
+    )],
 )
-handler = DefaultRequestHandler(agent_executor=EchoExecutor(), task_store=InMemoryTaskStore(), agent_card=card)
-app = Starlette(routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/"))
+handler = DefaultRequestHandler(
+    agent_executor=EchoExecutor(), task_store=InMemoryTaskStore(), agent_card=card
+)
+app = Starlette(
+    routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/")
+)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>02_starlette_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.helpers import get_message_text, new_text_message
+from a2a.types import Role, SendMessageRequest
+
+BASE_URL = os.environ.get("A2A_BASE_URL", "http://127.0.0.1:8000")
 
 
-def rpc(http: TestClient, method: str, params: dict) -> dict:
-    body = {"jsonrpc": "2.0", "id": method, "method": method, "params": params}
-    response = http.post("/", headers={"A2A-Version": "1.0"}, json=body)
-    assert response.status_code == 200
-    return response.json()
+async def main() -> None:
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        print("card:", card.name, "|", card.version)
+        print("interfaces:", [
+            (i.protocol_binding, i.protocol_version)
+            for i in card.supported_interfaces
+        ])
+        print("skills:", [s.id for s in card.skills])
+        assert card.name == "Echo Agent"
+        assert [s.id for s in card.skills] == ["echo"]
+
+        raw = await http.post("/", headers={"A2A-Version": "1.0"}, json={
+            "jsonrpc": "2.0", "id": "SendMessage", "method": "SendMessage",
+            "params": {"message": {
+                "messageId": "msg-1", "role": "ROLE_USER",
+                "parts": [{"text": "ping"}],
+            }},
+        })
+        body = raw.json()
+        print("jsonrpc:", body["jsonrpc"], "| id:", body["id"])
+        print("result keys:", sorted(body["result"]))
+        assert raw.status_code == 200
+        assert body["result"]["message"]["role"] == "ROLE_AGENT"
+        assert body["result"]["message"]["parts"][0]["text"] == "echo: ping"
+
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        request = SendMessageRequest(
+            message=new_text_message("ping", role=Role.ROLE_USER)
+        )
+        async for chunk in client.send_message(request):
+            assert chunk.WhichOneof("payload") == "message"
+            message = chunk.message
+            print("role:", Role.Name(message.role), "| text:", get_message_text(message))
+            assert message.role == Role.ROLE_AGENT
+            assert get_message_text(message) == "echo: ping"
+        await client.close()
 
 
-with TestClient(app) as http:
-    public = http.get("/.well-known/agent-card.json").json()
-    print("card:", public["name"], "|", public["version"])
-    print("interfaces:", [(i["protocolBinding"], i["protocolVersion"]) for i in public["supportedInterfaces"]])
-    print("skills:", [s["id"] for s in public["skills"]])
-    assert public["name"] == "Echo Agent"
-    assert public["skills"][0]["id"] == "echo"
-    user = {"messageId": "msg-1", "role": "ROLE_USER", "parts": [{"text": "ping"}]}
-    body = rpc(http, "SendMessage", {"message": user})
-    print("jsonrpc:", body["jsonrpc"], "| id:", body["id"])
-    print("result keys:", sorted(body["result"]))
-    message = body["result"]["message"]
-    print("role:", message["role"], "| text:", message["parts"][0]["text"])
-    assert body["result"]["message"]["role"] == "ROLE_AGENT"
-    assert body["result"]["message"]["parts"][0]["text"] == "echo: ping"
+asyncio.run(main())
 ```
 
 </details>
@@ -285,9 +403,9 @@ For work that needs progress, artifacts or follow-up turns, the executor switche
 2. Enqueue that `Task` as the first event.
 3. Create a `TaskUpdater(event_queue, task.id, task.context_id)` and call its helpers: `start_work()` publishes `TASK_STATE_WORKING`, `add_artifact(...)` publishes an artifact update, and `complete()` publishes the terminal `TASK_STATE_COMPLETED` state.
 
-The request handler folds those events into the stored task and resolves the client's `SendMessage` with the final `Task`. Because the task is saved in `InMemoryTaskStore`, a follow-up `GetTask` with the same ID returns the same record from the store.
+The request handler folds those events into the stored task and resolves the client's `SendMessage` with the final `Task`. Because the task is saved in `InMemoryTaskStore`, a follow-up `GetTask` with the same ID returns the same record from the store. In this pair, `03_task_executor_server.py` serves the task-mode executor over HTTP and `03_task_executor_client.py` runs in a separate terminal, sends `hello task`, asserts the result and artifact, then calls `client.get_task(...)` over JSON-RPC.
 
-`03_task_executor.py` — focus on publishing a task lifecycle with `TaskUpdater`:
+`03_task_executor_server.py` — focus on publishing a task lifecycle with `TaskUpdater`:
 
 ```python
 class EchoTaskExecutor(AgentExecutor):
@@ -302,7 +420,7 @@ class EchoTaskExecutor(AgentExecutor):
         await updater.complete()
 ```
 
-Expected output (`uv run 03_task_executor.py`, no API key needed, deterministic except generated IDs and timestamps which are not printed, full script below):
+Expected output (terminal 1: uv run 03_task_executor_server.py; terminal 2: uv run 03_task_executor_client.py — no API key needed, deterministic except generated IDs and timestamps which are not printed, full scripts below):
 
 ```text
 result: task
@@ -317,15 +435,18 @@ What to notice:
 - **Task mode starts with the `Task` event.** Enqueue the task before any `TaskUpdater` calls. From then on, publish only status and artifact events — enqueuing a `Message` in task mode raises `InvalidAgentResponseError`.
 - **`TaskUpdater` emits protocol events, not direct mutations.** `start_work()` → `TASK_STATE_WORKING`, `add_artifact(parts, name=...)` → `TaskArtifactUpdateEvent`, `complete()` → `TASK_STATE_COMPLETED`. Terminal states are final; the updater refuses later updates.
 - **The handler returns the completed Task to the caller.** In the JSON-RPC response `result` has a `task` key instead of `message`; `task.status.state` is `TASK_STATE_COMPLETED` and the artifact named `echo` carries the text `echo: hello task`.
-- **`GetTask` reads the saved task back from `InMemoryTaskStore`.** The second JSON-RPC call uses method `GetTask` with `params.id`; the returned ID matches the task created by `SendMessage`, and the state is still `TASK_STATE_COMPLETED`.
-- **The store is deliberately simple.** `InMemoryTaskStore` is single-process and non-persistent, and it scopes tasks by the resolved owner. That is perfect for tests; production deployments swap in a persistent task store and authenticated owner resolution.
+- **`GetTask` reads the saved task back from `InMemoryTaskStore`.** The client's second call uses `client.get_task(GetTaskRequest(id=...))`; the returned ID matches the task created by `SendMessage`, and the state is still `TASK_STATE_COMPLETED`.
+- **The store is deliberately simple.** `InMemoryTaskStore` is single-process and non-persistent, and it scopes tasks by the resolved owner. That is perfect for local demos and tests; production deployments swap in a persistent task store and authenticated owner resolution.
+- **Server and client are separate processes.** `03_task_executor_server.py` is the long-running HTTP server; `03_task_executor_client.py` resolves the card and drives the task workflow over `A2A_BASE_URL` without importing server code.
 
 <details>
-<summary>Full runnable script: <code>03_task_executor.py</code></summary>
+<summary>Full runnable script: <code>03_task_executor_server.py</code></summary>
 
 ```python
+import os
+
+import uvicorn
 from starlette.applications import Starlette
-from starlette.testclient import TestClient
 
 from a2a.helpers import get_message_text, new_task_from_user_message, new_text_part
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -334,6 +455,9 @@ from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+
+PORT = int(os.environ.get("PORT", "8000"))
+BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
 class EchoTaskExecutor(AgentExecutor):
@@ -353,34 +477,77 @@ class EchoTaskExecutor(AgentExecutor):
 
 card = AgentCard(
     name="Echo Task Agent", description="Echoes text as a task.", version="1.0.0",
-    supported_interfaces=[AgentInterface(url="http://testserver", protocol_binding="JSONRPC", protocol_version="1.0")],
+    supported_interfaces=[AgentInterface(
+        url=BASE_URL, protocol_binding="JSONRPC", protocol_version="1.0"
+    )],
     capabilities=AgentCapabilities(streaming=False),
     default_input_modes=["text/plain"], default_output_modes=["text/plain"],
-    skills=[AgentSkill(id="echo", name="Echo", description="Echo the user's text.", tags=["demo"])],
+    skills=[AgentSkill(
+        id="echo", name="Echo", description="Echo the user's text.", tags=["demo"]
+    )],
 )
 handler = DefaultRequestHandler(
     agent_executor=EchoTaskExecutor(), task_store=InMemoryTaskStore(), agent_card=card
 )
-app = Starlette(routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/"))
+app = Starlette(
+    routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/")
+)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>03_task_executor_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.helpers import get_artifact_text, new_text_message
+from a2a.types import GetTaskRequest, Role, SendMessageRequest, TaskState
+
+BASE_URL = os.environ.get("A2A_BASE_URL", "http://127.0.0.1:8000")
 
 
-def rpc(http: TestClient, method: str, params: dict) -> dict:
-    body = {"jsonrpc": "2.0", "id": method, "method": method, "params": params}
-    return http.post("/", headers={"A2A-Version": "1.0"}, json=body).json()
+async def main() -> None:
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        request = SendMessageRequest(
+            message=new_text_message("hello task", role=Role.ROLE_USER)
+        )
+        task = None
+        async for chunk in client.send_message(request):
+            assert chunk.HasField("task")
+            task = chunk.task
+        assert task is not None
+        artifact = task.artifacts[0]
+        print("result: task")
+        print("state:", TaskState.Name(task.status.state))
+        print("artifact:", artifact.name, "|", get_artifact_text(artifact))
+        assert task.status.state == TaskState.TASK_STATE_COMPLETED
+        assert get_artifact_text(artifact) == "echo: hello task"
+        stored = await client.get_task(GetTaskRequest(id=task.id))
+        print(
+            "stored:",
+            TaskState.Name(stored.status.state),
+            "| same_id:",
+            stored.id == task.id,
+        )
+        assert stored.id == task.id
+        assert stored.status.state == TaskState.TASK_STATE_COMPLETED
+        await client.close()
 
 
-with TestClient(app) as http:
-    user = {"messageId": "msg-1", "role": "ROLE_USER", "parts": [{"text": "hello task"}]}
-    task = rpc(http, "SendMessage", {"message": user})["result"]["task"]
-    print("result: task")
-    print("state:", task["status"]["state"])
-    print("artifact:", task["artifacts"][0]["name"], "|", task["artifacts"][0]["parts"][0]["text"])
-    assert task["status"]["state"] == "TASK_STATE_COMPLETED"
-    assert task["artifacts"][0]["parts"][0]["text"] == "echo: hello task"
-    stored = rpc(http, "GetTask", {"id": task["id"]})["result"]
-    print("stored:", stored["status"]["state"], "| same_id:", stored["id"] == task["id"])
-    assert stored["id"] == task["id"]
-    assert stored["status"]["state"] == "TASK_STATE_COMPLETED"
+asyncio.run(main())
 ```
 
 </details>

@@ -10,9 +10,9 @@ sidebar:
 
 > **Audience:** AI engineers who know the A2A basics and need to publish, discover and trust Agent Cards.
 
-Part of the [A2A Protocol course](/a2a/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
+Part of the [A2A Protocol course](/a2a/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable scripts are in the collapsible **Full runnable script** blocks in the same section — copy them into files, run them, and compare the output with the expected output shown above it.
 
-An Agent Card is the discovery document of an A2A server: a JSON object that tells clients who the agent is, where its interfaces live, what it can do, which A2A features it supports, and how to authenticate. This tutorial builds cards with the v1.0 SDK types, serves one over the `/.well-known/agent-card.json` route and fetches it with `A2ACardResolver` entirely in-process, selects agents by advertised skills and capabilities, serves an extended card for authenticated clients, and signs and verifies a card with JWS. No model, API key or `.env` file is needed.
+An Agent Card is the discovery document of an A2A server: a JSON object that tells clients who the agent is, where its interfaces live, what it can do, which A2A features it supports, and how to authenticate. This tutorial builds cards with the v1.0 SDK types, serves one over the `/.well-known/agent-card.json` route from a real local server and fetches it with `A2ACardResolver` from a separate client process, selects agents by advertised skills and capabilities, serves and fetches an extended card through the SDK client, and signs and verifies a card with JWS. No model, API key or `.env` file is needed.
 
 ---
 
@@ -35,7 +35,7 @@ An Agent Card is the discovery document of an A2A server: a JSON object that tel
 
 - Python 3.10 or newer (`a2a-sdk==1.4.1` declares `Requires-Python: >=3.10`)
 - [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
-- **No API key, model endpoint or `.env` file is needed.** All cards point at `http://127.0.0.1:8000`, and the HTTP lesson uses an in-process ASGI transport rather than a real socket. No network call is made.
+- **No API key, model endpoint or `.env` file is needed.** All cards point at the local server (`http://127.0.0.1:PORT`, default port `8000`), server scripts run a real `uvicorn` process, and client scripts connect over HTTP. No model or external network call is made.
 
 ### Install dependencies
 
@@ -52,7 +52,7 @@ These lessons need no `.env` file and no API key. The Agent Card examples use a 
 :::
 
 :::note
-The expected outputs below were captured from actual runs of the full scripts with `a2a-sdk==1.4.1` on Python 3.14. Every script runs offline, exits cleanly without leaving a listening server, and asserts deterministic fields. Focus snippets are excerpts from the same section's full script and assume its imports and objects. The Agent Card is built with protobuf-generated types: Python attributes are `snake_case` (`supported_interfaces`, `default_input_modes`, `extended_agent_card`) while JSON on the wire is `camelCase` (`supportedInterfaces`, `defaultInputModes`, `extendedAgentCard`). v0.3 cards used top-level `url`, `protocolVersion`, `preferredTransport`, `additionalInterfaces` and `supportsAuthenticatedExtendedCard`; v1.0 replaces those with `supported_interfaces[]` and `capabilities.extended_agent_card`.
+The expected outputs below were captured from actual runs of the full scripts with `a2a-sdk==1.4.1` on Python 3.14. Model-only card scripts (`01_build_agent_card.py`, `03_select_by_skill.py`, `05_sign_agent_card.py`) run offline as single files and exit cleanly. The serving lessons run two files as separate processes: start the `*_server.py` script in terminal 1 and the `*_client.py` script in terminal 2; the server blocks until stopped and uvicorn logs stay in its terminal. A real A2A server and client are separate services and often separate projects; for these tutorials both files live in the same demo project. The server reads `PORT` (default `8000`) and binds `127.0.0.1`; the client reads `A2A_BASE_URL` (default `http://127.0.0.1:8000`); the card's `supported_interfaces` advertises the same local URL. Every script asserts deterministic fields; generated IDs and timestamps are never printed. Focus snippets are excerpts from the same section's full script and assume its imports and objects. The Agent Card is built with protobuf-generated types: Python attributes are `snake_case` (`supported_interfaces`, `default_input_modes`, `extended_agent_card`) while JSON on the wire is `camelCase` (`supportedInterfaces`, `defaultInputModes`, `extendedAgentCard`). v0.3 cards used top-level `url`, `protocolVersion`, `preferredTransport`, `additionalInterfaces` and `supportsAuthenticatedExtendedCard`; v1.0 replaces those with `supported_interfaces[]` and `capabilities.extended_agent_card`.
 :::
 
 ---
@@ -193,8 +193,7 @@ card = AgentCard(
     capabilities=AgentCapabilities(
         streaming=True, push_notifications=False, extended_agent_card=False
     ),
-    default_input_modes=["text/plain"],
-    default_output_modes=["text/plain", "application/json"],
+    default_input_modes=["text/plain"], default_output_modes=["text/plain", "application/json"],
     skills=[skill],
     security_schemes={"api_key": api_key},
     security_requirements=[
@@ -238,27 +237,30 @@ assert "api_key" in card.security_requirements[0].schemes
 
 A2A servers publish their public card at the well-known path `/.well-known/agent-card.json` (`a2a.utils.constants.AGENT_CARD_WELL_KNOWN_PATH`). In `a2a-sdk 1.4.1`, `create_agent_card_routes()` from `a2a.server.routes` returns Starlette routes that serve the card as JSON with an `ETag`; pass `cache_control` to also send a `Cache-Control` header. This replaces the older v0.3 `A2AStarletteApplication` helper: in v1.0 you compose route factories (`create_agent_card_routes`, `create_jsonrpc_routes`, `create_rest_routes`) into Starlette or FastAPI yourself.
 
-On the client side, `A2ACardResolver` fetches the card from a base URL, parses and validates the JSON into an `AgentCard`, and can optionally run a signature verifier. The script uses `httpx.ASGITransport` to call the Starlette app in-process, so no port is opened and nothing is left running.
+On the client side, `A2ACardResolver` fetches the card from a base URL, parses and validates the JSON into an `AgentCard`, and can optionally run a signature verifier. In this lesson the server and client are separate processes. `02_card_server.py` builds a complete A2A server with a `NoopExecutor`, `DefaultRequestHandler`, `InMemoryTaskStore`, the Agent Card route (`cache_control="public, max-age=60"`) and JSON-RPC routes, then serves the app with `uvicorn` on `127.0.0.1:PORT` (default `8000`). `02_card_client.py` runs in another terminal, fetches `/.well-known/agent-card.json` from `A2A_BASE_URL`, then uses `A2ACardResolver` to parse and validate the same endpoint into an `AgentCard`. In production the client can live in a completely different project and connect to a deployed server URL.
 
-`02_serve_and_fetch_card.py` — focus on serving the card route and fetching it with the resolver:
+`02_card_server.py` — focus on mounting the card route beside the JSON-RPC routes (assumes `card` and `handler` from the full server script):
 
 ```python
 app = Starlette(
     routes=create_agent_card_routes(card, cache_control="public, max-age=60")
+    + create_jsonrpc_routes(handler, "/")
 )
+```
 
+`02_card_client.py` — focus on fetching the published card with the resolver (assumes `http`, `BASE_URL` and the imports from the full client script):
+
+```python
 async def main() -> None:
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://agent.test"
-    ) as client:
-        response = await client.get(AGENT_CARD_WELL_KNOWN_PATH)
+    async with httpx.AsyncClient(base_url=BASE_URL) as http:
+        response = await http.get(AGENT_CARD_WELL_KNOWN_PATH)
         print(response.status_code, response.headers["cache-control"])
-        resolver = A2ACardResolver(httpx_client=client, base_url="http://agent.test")
+        resolver = A2ACardResolver(httpx_client=http, base_url=BASE_URL)
         fetched = await resolver.get_agent_card()
         print(fetched.name, fetched.skills[0].id)
 ```
 
-Expected output (`uv run 02_serve_and_fetch_card.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: uv run 02_card_server.py; terminal 2: uv run 02_card_client.py — no API key needed, deterministic, full scripts below):
 
 ```text
 path: /.well-known/agent-card.json
@@ -268,38 +270,51 @@ etag present: True
 json keys: name, description, supportedInterfaces, version, capabilities, defaultInputModes, defaultOutputModes, skills
 fetched name: Notes Agent
 fetched version: 1.0.0
-fetched interface: http://127.0.0.1:8000 JSONRPC 1.0
+fetched interface: JSONRPC 1.0
 fetched skills: summarize
 fetched streaming: True
 ```
 
 What to notice:
 
-- **The route factory serves the protocol card, not a hand-built dict.** `create_agent_card_routes(card)` serializes the `AgentCard` with the SDK's ProtoJSON conversion, so the JSON keys are camelCase: `supportedInterfaces`, `capabilities`, `defaultInputModes`, `defaultOutputModes`, `skills`. The script asserts `data["supportedInterfaces"][0]["url"]`.
+- **The route factory serves the protocol card, not a hand-built dict.** `create_agent_card_routes(card)` serializes the `AgentCard` with the SDK's ProtoJSON conversion, so the JSON keys are camelCase: `supportedInterfaces`, `capabilities`, `defaultInputModes`, `defaultOutputModes`, `skills`. The client asserts `data["supportedInterfaces"][0]["url"] == BASE_URL`.
 - **Caching headers are explicit.** `cache_control="public, max-age=60"` produced the printed header, and the route also emitted an `ETag` (derived from the card content, ignoring signatures). Clients can send `If-None-Match` to revalidate; the server route handles that conditional request.
-- **`A2ACardResolver` returns a validated `AgentCard`.** With the default path it GETs `/.well-known/agent-card.json` from `base_url`, parses the JSON (including compatibility mapping for legacy v0.3 fields), and returns an object equal to the original card — the script asserts `fetched == card`.
-- **The ASGI base URL is only for the test transport.** `http://agent.test` is where the in-process client sends HTTP; the card's advertised RPC endpoint is still `http://127.0.0.1:8000`. In production the URL in `supported_interfaces` must be reachable by clients.
-- **Serving a card is separate from serving RPC.** These routes only expose the card; the JSON-RPC/REST routes from [Your first A2A server](/a2a/03-first-a2a-server/) handle `SendMessage` and tasks. [Client and tasks](/a2a/04-a2a-client-and-tasks/) uses the resolver's card to create a client.
+- **`A2ACardResolver` returns a validated `AgentCard`.** With the default path it GETs `/.well-known/agent-card.json` from `base_url`, parses the JSON (including compatibility mapping for legacy v0.3 fields), and returns a typed `AgentCard` — the client asserts the served name, version, interface, skills and streaming flag.
+- **The local server URL matches the card.** `02_card_server.py` binds `127.0.0.1` on `PORT` and advertises that same `http://127.0.0.1:PORT` URL in `AgentInterface`; `02_card_client.py` reads `A2A_BASE_URL`. Both default to port 8000. In production the URL in `supported_interfaces` must be reachable by clients.
+- **Serving a card is separate from serving RPC.** The server script also mounts `create_jsonrpc_routes` so the app is a complete A2A server; the JSON-RPC/REST routes from [Your first A2A server](/a2a/03-first-a2a-server/) handle `SendMessage` and tasks. [Client and tasks](/a2a/04-a2a-client-and-tasks/) uses the resolver's card to create a client.
 
 <details>
-<summary>Full runnable script: <code>02_serve_and_fetch_card.py</code></summary>
+<summary>Full runnable script: <code>02_card_server.py</code></summary>
 
 ```python
-import asyncio
+import os
 
-import httpx
+import uvicorn
 from starlette.applications import Starlette
 
-from a2a.client import A2ACardResolver
-from a2a.server.routes import create_agent_card_routes
+from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.events import EventQueue
+from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
-from a2a.utils.constants import AGENT_CARD_WELL_KNOWN_PATH
+
+PORT = int(os.environ.get("PORT", "8000"))
+BASE_URL = f"http://127.0.0.1:{PORT}"
+
+
+class NoopExecutor(AgentExecutor):
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        return
+
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        return
+
 
 card = AgentCard(
     name="Notes Agent", description="Summarizes short notes.", version="1.0.0",
     supported_interfaces=[AgentInterface(
-        url="http://127.0.0.1:8000", protocol_binding="JSONRPC",
-        protocol_version="1.0",
+        url=BASE_URL, protocol_binding="JSONRPC", protocol_version="1.0"
     )],
     capabilities=AgentCapabilities(streaming=True),
     default_input_modes=["text/plain"], default_output_modes=["text/plain"],
@@ -309,17 +324,37 @@ card = AgentCard(
         input_modes=["text/plain"], output_modes=["text/plain"],
     )],
 )
+handler = DefaultRequestHandler(
+    agent_executor=NoopExecutor(), task_store=InMemoryTaskStore(), agent_card=card
+)
 app = Starlette(
     routes=create_agent_card_routes(card, cache_control="public, max-age=60")
+    + create_jsonrpc_routes(handler, "/")
 )
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>02_card_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import httpx
+from a2a.client import A2ACardResolver
+from a2a.utils.constants import AGENT_CARD_WELL_KNOWN_PATH
+
+BASE_URL = os.environ.get("A2A_BASE_URL", "http://127.0.0.1:8000")
 
 
 async def main() -> None:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://agent.test"
-    ) as client:
-        response = await client.get(AGENT_CARD_WELL_KNOWN_PATH)
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10) as http:
+        response = await http.get(AGENT_CARD_WELL_KNOWN_PATH)
         data = response.json()
         print("path:", AGENT_CARD_WELL_KNOWN_PATH)
         print("status:", response.status_code)
@@ -327,26 +362,27 @@ async def main() -> None:
         print("etag present:", "etag" in response.headers)
         print("json keys:", ", ".join(data.keys()))
 
-        resolver = A2ACardResolver(
-            httpx_client=client, base_url="http://agent.test"
-        )
+        resolver = A2ACardResolver(httpx_client=http, base_url=BASE_URL)
         fetched = await resolver.get_agent_card()
         interface = fetched.supported_interfaces[0]
         print("fetched name:", fetched.name)
         print("fetched version:", fetched.version)
-        print("fetched interface:", interface.url, interface.protocol_binding, interface.protocol_version)
+        print(
+            "fetched interface:",
+            interface.protocol_binding,
+            interface.protocol_version,
+        )
         print("fetched skills:", ", ".join(s.id for s in fetched.skills))
         print("fetched streaming:", fetched.capabilities.streaming)
 
-        assert (response.status_code, response.headers["cache-control"]) == (
-            200, "public, max-age=60"
-        )
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=60"
         assert "etag" in response.headers
-        assert data["supportedInterfaces"][0]["url"] == "http://127.0.0.1:8000"
+        assert data["supportedInterfaces"][0]["url"] == BASE_URL
         assert (fetched.name, fetched.version) == ("Notes Agent", "1.0.0")
+        assert interface.url == BASE_URL
         assert fetched.skills[0].id == "summarize"
         assert fetched.capabilities.streaming is True
-        assert fetched == card
 
 
 asyncio.run(main())
@@ -462,25 +498,36 @@ assert ("Translator", "translate") not in text_matches + json_matches
 
 A public Agent Card is visible to anyone who can reach the discovery endpoint, so it should describe only the public surface. When an agent has additional or more detailed skills for trusted clients, it advertises that with `capabilities.extended_agent_card = True` and serves a richer `AgentCard` to authenticated callers via the `GetExtendedAgentCard` RPC (the REST binding exposes `GET /extendedAgentCard`). The public card guides discovery; the extended card is only returned after the server authenticates the caller and authorizes access.
 
-In the SDK, `DefaultRequestHandler` accepts both `agent_card` and `extended_agent_card`. Its `on_get_extended_agent_card()` handler checks the public card's `capabilities.extended_agent_card` flag first: if the flag is false it raises `UnsupportedOperationError`; if it is true but no extended card is configured it raises `ExtendedAgentCardNotConfiguredError`; otherwise it returns the extended card. The script below configures both cards and calls the handler directly with a `ServerCallContext`, with no HTTP or auth stack, so you can see the exact card that authenticated clients receive.
+In the SDK, `DefaultRequestHandler` accepts both `agent_card` and `extended_agent_card`. Its `on_get_extended_agent_card()` handler checks the public card's `capabilities.extended_agent_card` flag first: if the flag is false it raises `UnsupportedOperationError`; if it is true but no extended card is configured it raises `ExtendedAgentCardNotConfiguredError`; otherwise it returns the extended card. The server script below configures both cards and serves the public card plus JSON-RPC routes with `uvicorn`; the client script resolves the public card, confirms the extended-card capability flag, and requests the extended card with `client.get_extended_agent_card(GetExtendedAgentCardRequest())` over HTTP. This local demo has no auth stack, so anyone who can reach the port can request the extended card; production servers must authenticate and authorize callers before returning it.
 
-`04_extended_card.py` — focus on serving the extended card through the handler:
+`04_extended_card_server.py` — focus on wiring the public and extended cards into the handler:
+
+```python
+handler = DefaultRequestHandler(
+    agent_executor=NoopExecutor(),
+    task_store=InMemoryTaskStore(),
+    agent_card=public_card,
+    extended_agent_card=extended_card,
+)
+```
+
+`04_extended_card_client.py` — focus on requesting the extended card from the client (assumes `http`, `BASE_URL` and the imports from the full client script):
 
 ```python
 async def main() -> None:
-    handler = DefaultRequestHandler(
-        agent_executor=NoopExecutor(),
-        task_store=InMemoryTaskStore(),
-        agent_card=public_card,
-        extended_agent_card=extended_card,
-    )
-    result = await handler.on_get_extended_agent_card(
-        GetExtendedAgentCardRequest(), ServerCallContext()
-    )
-    print(result.name, [s.id for s in result.skills])
+    async with httpx.AsyncClient(base_url=BASE_URL) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        extended = await client.get_extended_agent_card(
+            GetExtendedAgentCardRequest()
+        )
+        print(extended.name, [s.id for s in extended.skills])
 ```
 
-Expected output (`uv run 04_extended_card.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: uv run 04_extended_card_server.py; terminal 2: uv run 04_extended_card_client.py — no API key needed, deterministic, full scripts below):
 
 ```text
 public skill ids: summarize
@@ -494,25 +541,28 @@ What to notice:
 
 - **The flag and the handler configuration both matter.** `public_card.capabilities.extended_agent_card` is `True`; if it were false, the handler's capability check would reject the request even if an extended card were configured. Always assert the flag when debugging why a client cannot fetch the extended card.
 - **The extended card adds skills, not replaces the public ones.** The public card lists only `summarize`; the returned extended card lists `summarize` and `admin`. Keeping the public skills in the extended card gives authenticated clients one complete, consistent document.
-- **Authorization belongs in the server boundary.** Calling the handler directly skips authentication; a real server attaches a `ServerCallContext` built from verified credentials (user, tenant, scopes) and enforces access before returning the extended card. Never use identity fields supplied by the model or request body to decide who may see the extended card.
-- **`NoopExecutor` satisfies the handler's constructor.** `DefaultRequestHandler` requires an `AgentExecutor` and a task store even when this script only exercises the card method; the stub never runs. [Your first A2A server](/a2a/03-first-a2a-server/) wires real routes and executors, and [Client and tasks](/a2a/04-a2a-client-and-tasks/) shows a client requesting the extended card after authentication.
+- **Authorization belongs in the server boundary.** This local demo serves the extended card without an auth stack; a real server must verify credentials, attach a `ServerCallContext` built from verified user, tenant and scopes, and enforce access before returning the extended card. Never use identity fields supplied by the model or request body to decide who may see the extended card.
+- **`NoopExecutor` satisfies the handler's constructor.** `DefaultRequestHandler` requires an `AgentExecutor` and a task store even when this lesson only exercises the card method; the stub never runs. [Your first A2A server](/a2a/03-first-a2a-server/) wires real routes and executors, and [Client and tasks](/a2a/04-a2a-client-and-tasks/) shows a client requesting the extended card after authentication.
 - **Extended cards are session-scoped and sensitive.** Cache them only for the authenticated session and protect their endpoint with the same care as any other privileged API.
 
 <details>
-<summary>Full runnable script: <code>04_extended_card.py</code></summary>
+<summary>Full runnable script: <code>04_extended_card_server.py</code></summary>
 
 ```python
-import asyncio
+import os
+
+import uvicorn
+from starlette.applications import Starlette
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
-from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore
-from a2a.types import (
-    AgentCapabilities, AgentCard, AgentInterface, AgentSkill,
-    GetExtendedAgentCardRequest,
-)
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+
+PORT = int(os.environ.get("PORT", "8000"))
+BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
 def make_card(name, skill_ids, extended):
@@ -523,12 +573,9 @@ def make_card(name, skill_ids, extended):
     return AgentCard(
         name=name, description="Notes agent.", version="1.0.0",
         supported_interfaces=[AgentInterface(
-            url="http://127.0.0.1:8000", protocol_binding="JSONRPC",
-            protocol_version="1.0",
+            url=BASE_URL, protocol_binding="JSONRPC", protocol_version="1.0"
         )],
-        capabilities=AgentCapabilities(
-            streaming=True, extended_agent_card=extended
-        ),
+        capabilities=AgentCapabilities(streaming=True, extended_agent_card=extended),
         default_input_modes=["text/plain"], default_output_modes=["text/plain"],
         skills=skills,
     )
@@ -542,29 +589,59 @@ class NoopExecutor(AgentExecutor):
         return
 
 
-async def main() -> None:
-    public_card = make_card("Notes Agent", ["summarize"], extended=True)
-    extended_card = make_card(
-        "Notes Agent (Extended)", ["summarize", "admin"], extended=True
-    )
-    handler = DefaultRequestHandler(
-        agent_executor=NoopExecutor(),
-        task_store=InMemoryTaskStore(),
-        agent_card=public_card,
-        extended_agent_card=extended_card,
-    )
-    result = await handler.on_get_extended_agent_card(
-        GetExtendedAgentCardRequest(), ServerCallContext()
-    )
-    print("public skill ids:", ", ".join(s.id for s in public_card.skills))
-    print("extended card flag:", public_card.capabilities.extended_agent_card)
-    print("extended name:", result.name)
-    print("extended skill ids:", ", ".join(s.id for s in result.skills))
-    print("result type:", type(result).__name__)
+public_card = make_card("Notes Agent", ["summarize"], extended=True)
+extended_card = make_card(
+    "Notes Agent (Extended)", ["summarize", "admin"], extended=True
+)
+handler = DefaultRequestHandler(
+    agent_executor=NoopExecutor(),
+    task_store=InMemoryTaskStore(),
+    agent_card=public_card,
+    extended_agent_card=extended_card,
+)
+app = Starlette(
+    routes=create_agent_card_routes(public_card) + create_jsonrpc_routes(handler, "/")
+)
 
-    assert public_card.capabilities.extended_agent_card is True
-    assert [s.id for s in result.skills] == ["summarize", "admin"]
-    assert result.version == "1.0.0"
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>04_extended_card_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.types import GetExtendedAgentCardRequest
+
+BASE_URL = os.environ.get("A2A_BASE_URL", "http://127.0.0.1:8000")
+
+
+async def main() -> None:
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        print("public skill ids:", ", ".join(s.id for s in card.skills))
+        print("extended card flag:", card.capabilities.extended_agent_card)
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        extended = await client.get_extended_agent_card(
+            GetExtendedAgentCardRequest()
+        )
+        print("extended name:", extended.name)
+        print("extended skill ids:", ", ".join(s.id for s in extended.skills))
+        print("result type:", type(extended).__name__)
+        assert card.capabilities.extended_agent_card is True
+        assert [s.id for s in extended.skills] == ["summarize", "admin"]
+        assert extended.version == "1.0.0"
+        await client.close()
 
 
 asyncio.run(main())
