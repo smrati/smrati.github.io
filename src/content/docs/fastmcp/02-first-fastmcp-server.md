@@ -1,6 +1,6 @@
 ---
 title: "FastMCP: Your first server"
-description: "Build a first FastMCP server with a typed @mcp.tool, call it through the in-process client, inspect its generated schema and validation errors, and run it over stdio"
+description: "Build a first FastMCP server with a typed @mcp.tool, call it from a separate client over HTTP, inspect its generated schema and validation errors, and run it over stdio"
 date: 2026-12-29
 sidebar:
   order: 3
@@ -12,7 +12,7 @@ sidebar:
 
 Part of the [FastMCP course](/fastmcp/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
-This tutorial builds one tiny server in three steps: define a typed tool on a `FastMCP` object and call it in-process, look at the schema FastMCP generates and what happens when arguments are invalid, then run the same server as a real stdio subprocess and connect to it with FastMCP's client. No model, no API key and no `.env` file are needed.
+This tutorial builds one tiny server in three steps: define a typed tool on a `FastMCP` server and call it from a separate client over HTTP, look at the schema FastMCP generates and what happens when arguments are invalid, then run the same server over stdio with a client that launches it automatically. No model, no API key and no `.env` file are needed.
 
 ---
 
@@ -32,7 +32,7 @@ This tutorial builds one tiny server in three steps: define a typed tool on a `F
 
 - Python 3.11 or newer (FastMCP 4.2.12 requires `>=3.11`)
 - [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
-- **No API key, model endpoint or `.env` file is needed.** These scripts define a local server and call it with no model and no network.
+- **No API key, model endpoint or `.env` file is needed.** These scripts define a local server and call it from a separate client process with no model and no external network.
 
 ### Install dependencies
 
@@ -47,7 +47,9 @@ These lessons need no `.env` file and no API key. If you extend an example to ca
 :::
 
 :::note
-The expected outputs below were captured from actual runs of the full scripts with `fastmcp==4.2.12`, `mcp==2.4.1` and Python 3.14. Each full script includes `assert` lines for deterministic verification. Focus snippets are excerpts from the same section's full script and assume the imports and `mcp` server object it defines. The scripts use FastMCP's in-process client and a local stdio subprocess, so they exit cleanly with no server left running.
+The expected outputs below were captured from actual runs of the full scripts with `fastmcp==4.2.12`, `mcp==2.4.1` and Python 3.14. Each full script includes `assert` lines for deterministic verification. Focus snippets are excerpts from the same section's full script and assume the imports and `mcp` server object or client helpers it defines.
+
+A real MCP **server and client are separate processes and usually separate projects**. Each lesson keeps the server (`*_server.py`) and client (`*_client.py`) as two files in the same demo project so you can run them without creating two `uv` projects; in production the server can be deployed independently and the client can live in another repo. The HTTP pairs read `PORT` (default `8000`) on the server and `MCP_URL` (default `http://127.0.0.1:<PORT>/mcp`) on the client; the stdio pair has the client launch the server script automatically. Client scripts exit cleanly; the HTTP server runs until you stop it with Ctrl+C.
 :::
 
 ---
@@ -58,21 +60,16 @@ The expected outputs below were captured from actual runs of the full scripts wi
 
 The tool's **type hints** become the input schema, and its **docstring** becomes the description shown to models and clients. Write both for the model: say what the tool does, what each argument means, and when to call it.
 
-`01_first_tool.py` — focus on a typed tool and calling it through the in-process `Client`:
+`01_first_tool_server.py` — focus on a typed tool and docstring (the separate client calls it over HTTP in the full scripts):
 
 ```python
 @mcp.tool
 def add(a: int, b: int) -> int:
     """Add two integers."""
     return a + b
-
-async def main() -> None:
-    async with Client(mcp) as client:
-        result = await client.call_tool("add", {"a": 2, "b": 3})
-        print(result.data)  # 5
 ```
 
-Expected output (`uv run 01_first_tool.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: uv run 01_first_tool_server.py; terminal 2: uv run 01_first_tool_client.py — full scripts below):
 
 ```text
 is_error: False
@@ -83,19 +80,19 @@ text: 5
 
 What to notice:
 
-- **`mcp = FastMCP("notes")` is the server.** The name is part of the server metadata clients see; every decorator below registers a primitive on this object.
+- **`mcp = FastMCP("notes")` is the server.** The name is part of the server metadata clients see; every decorator below registers a primitive on this object. Running `01_first_tool_server.py` serves it over Streamable HTTP on `127.0.0.1:PORT` (default `8000`) at `/mcp` until you stop it.
 - **`@mcp.tool` registers `add` by its function name.** The tool name is `add`; the parameter names `a` and `b` and their `int` hints become a JSON schema with two required integer fields.
 - **The result is structured even for a plain `int` return.** FastMCP wraps the scalar `5` as `structured_content == {"result": 5}` (its `x-fastmcp-wrap-result` convention) and also puts `"5"` in a text content block. `result.data` is the convenient Python value `5`, and `result.is_error` is `False`.
-- **`Client(mcp)` runs in-process.** No subprocess is launched and no server is started; the client exercises the server object directly, which makes this the fastest way to test a tool. Section 4 runs the same server as a real stdio process.
-- **Requirement:** `async with Client(mcp)` and `call_tool()` are async, so the full script runs `main()` with `asyncio.run()`. The script asserts the flag, the data, the structured payload and the text block.
+- **The client connects over HTTP, not in-process.** `01_first_tool_client.py` reads `MCP_URL` (falling back to `http://127.0.0.1:<PORT>/mcp`) and opens `Client(MCP_URL)` while the server runs in the other terminal. It never imports the server's `mcp` object. Section 4 switches to stdio, where the client starts the server script automatically.
+- **Requirement:** `async with Client(...)` and `call_tool()` are async, so the full client script runs `main()` with `asyncio.run()`. The script asserts the flag, the data, the structured payload and the text block.
 
 <details>
-<summary>Full runnable script: <code>01_first_tool.py</code></summary>
+<summary>Full runnable script: <code>01_first_tool_server.py</code></summary>
 
 ```python
-import asyncio
+import os
 
-from fastmcp import Client, FastMCP
+from fastmcp import FastMCP
 
 mcp = FastMCP("notes")
 
@@ -106,8 +103,29 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
+if __name__ == "__main__":
+    PORT = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=PORT, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>01_first_tool_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+
+MCP_URL = os.environ.get(
+    "MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp"
+)
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    async with Client(MCP_URL) as client:
         result = await client.call_tool("add", {"a": 2, "b": 3})
         print("is_error:", result.is_error)
         print("data:", result.data)
@@ -130,11 +148,11 @@ asyncio.run(main())
 
 A client never sees your function body. It sees the **tool schema** that FastMCP builds from the signature: the tool name, description and JSON schema for the arguments. When a caller sends arguments that do not match that schema, validation fails before the function runs.
 
-`02_schema_validation.py` — focus on reading the schema and catching a validation failure:
+`02_schema_validation_client.py` — focus on reading the schema and catching a validation failure (assumes `MCP_URL` from the full client script):
 
 ```python
 async def main() -> None:
-    async with Client(mcp) as client:
+    async with Client(MCP_URL) as client:
         tool = (await client.list_tools())[0]
         print(tool.input_schema)
         try:
@@ -144,7 +162,7 @@ async def main() -> None:
             print(type(exc).__name__, lines[1].strip(), "|", lines[2].strip().split(" [type=")[0])
 ```
 
-Expected output (`uv run 02_schema_validation.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: uv run 02_schema_validation_server.py; terminal 2: uv run 02_schema_validation_client.py — full scripts below):
 
 ```text
 name: add
@@ -160,19 +178,18 @@ What to notice:
 
 - **The schema is generated from the type hints.** `input_schema` is a JSON Schema object: both `a` and `b` are `integer`, both are listed in `required`, and `additionalProperties` is `False`. Rename a parameter or change a type hint and this schema changes with it.
 - **The docstring is the tool description.** `description: Add two integers.` is exactly what a model reads when deciding whether to call `add`.
-- **Validation happens before your code runs.** Passing `"two"` for the `int` parameter raises `fastmcp.exceptions.ToolError` on the client; Pydantic reports the field `a` and the reason `Input should be a valid integer, unable to parse string as an integer`. Over the raw protocol this comes back as a tool result with `isError: true`, which FastMCP's client surfaces as `ToolError`.
-- **Only stable lines are printed.** The full `ToolError` string also includes a Pydantic version and documentation URL; the script splits the message and prints just the error type, field and reason so the expected output stays readable and deterministic. The tool's own validation warning is suppressed with `logging.getLogger("fastmcp.server.server").setLevel(logging.CRITICAL)`.
-- **The valid call still works.** Calling `add` with `2` and `3` returns `ok.data == 5`; the script asserts the schema fields and both calls. [Tools in depth](/fastmcp/04-tools-in-depth/) covers Pydantic models, custom error handling and async tools.
+- **Validation happens on the server before your code runs.** Passing `"two"` for the `int` parameter returns a tool error over HTTP; Pydantic reports the field `a` and the reason `Input should be a valid integer, unable to parse string as an integer`. FastMCP's client surfaces the protocol `isError: true` result as `fastmcp.exceptions.ToolError`.
+- **Only stable lines are printed.** The full `ToolError` string also includes a Pydantic version and documentation URL; the client splits the message and prints just the error type, field and reason so the expected output stays readable and deterministic. The server's own validation warning is suppressed with `logging.getLogger("fastmcp.server.server").setLevel(logging.CRITICAL)`.
+- **The valid call still works, and the processes are separate.** `02_schema_validation_server.py` serves the tool over HTTP on `127.0.0.1:PORT`; `02_schema_validation_client.py` connects to `MCP_URL` and asserts the schema fields and both calls. `ok.data == 5`. [Tools in depth](/fastmcp/04-tools-in-depth/) covers Pydantic models, custom error handling and async tools.
 
 <details>
-<summary>Full runnable script: <code>02_schema_validation.py</code></summary>
+<summary>Full runnable script: <code>02_schema_validation_server.py</code></summary>
 
 ```python
-import asyncio
 import logging
+import os
 
-from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
+from fastmcp import FastMCP
 
 logging.getLogger("fastmcp.server.server").setLevel(logging.CRITICAL)
 
@@ -185,8 +202,30 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
+if __name__ == "__main__":
+    PORT = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=PORT, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>02_schema_validation_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+
+MCP_URL = os.environ.get(
+    "MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp"
+)
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    async with Client(MCP_URL) as client:
         tool = (await client.list_tools())[0]
         print("name:", tool.name)
         print("description:", tool.description)
@@ -219,23 +258,26 @@ asyncio.run(main())
 
 ## 4. Run the server over stdio
 
-The in-process client is great for testing, but real MCP clients — IDEs, desktop apps, agents — usually launch your server as a subprocess and talk to it over **stdio**. Calling `mcp.run(transport="stdio")` starts the server on stdin/stdout; the client starts the process, performs the JSON-RPC handshake and calls tools over the pipe.
+The HTTP examples above are great for a local service, but many real MCP clients — IDEs, desktop apps, agents — launch your server as a subprocess and talk to it over **stdio**. Calling `mcp.run(transport="stdio", show_banner=False)` starts the server on stdin/stdout; the client starts the process, performs the JSON-RPC handshake and calls tools over the pipe.
 
-For a server-only file, the usual entry point is `if __name__ == "__main__": mcp.run(transport="stdio")`. Run it with `uv run server.py`, or launch it through the CLI with `fastmcp run server.py`; use `fastmcp run server.py --transport http` when you want the Streamable HTTP transport instead. The [FastMCP running-server docs](https://gofastmcp.com/docs/deployment/running-server) cover the transport options. The full script below puts the same call behind a `--serve` flag so one file can act as both the server subprocess and the client that connects to it, and exits cleanly when run with `uv run 03_run_stdio.py`.
+For a standalone server file, the usual entry point is `if __name__ == "__main__": mcp.run(transport="stdio", show_banner=False)`. Run it with `uv run 03_run_stdio_server.py`, or launch it through the CLI with `fastmcp run 03_run_stdio_server.py`; use `fastmcp run 03_run_stdio_server.py --transport http` when you want the Streamable HTTP transport instead. The [FastMCP running-server docs](https://gofastmcp.com/docs/deployment/running-server) cover the transport options. The server and client stay in separate files: `03_run_stdio_client.py` starts `03_run_stdio_server.py` automatically with `PythonStdioTransport`, so you only run the client. No `PORT` or `MCP_URL` is needed for stdio; those environment variables belong to the HTTP examples above.
 
-`03_run_stdio.py` — focus on a FastMCP client launching the server over stdio:
+`03_run_stdio_client.py` — focus on a FastMCP client launching the separate server script over stdio:
 
 ```python
 async def main() -> None:
     transport = PythonStdioTransport(
-        Path(__file__), args=["--serve"], log_file=Path("/dev/null")
+        script_path=Path(__file__).with_name("03_run_stdio_server.py"),
+        log_file=Path("/dev/null"),
     )
     async with Client(transport) as client:
+        print("server:", client.server_info.name)
+        print("transport:", type(client.transport).__name__)
         result = await client.call_tool("add", {"a": 2, "b": 3})
-        print(result.data)  # 5
+        print("data:", result.data)  # 5
 ```
 
-Expected output (`uv run 03_run_stdio.py`, no API key needed, deterministic, full script below):
+Expected output (uv run 03_run_stdio_client.py — starts the server automatically; full scripts below):
 
 ```text
 server: notes
@@ -245,22 +287,17 @@ data: 5
 
 What to notice:
 
-- **The server runs in a separate process.** `PythonStdioTransport` starts `python 03_run_stdio.py --serve`; that branch calls `mcp.run(transport="stdio")` and serves stdin/stdout until the client closes the connection. The client side of the file connects to it and gets `data: 5` from the same `add` tool.
-- **The transport class tells you how you are connected.** `client.transport` is `PythonStdioTransport`; with `Client(mcp)` from section 2 it would be the in-process `FastMCPTransport`. The server's name, `notes`, still comes through the protocol handshake.
+- **The server runs in a separate process.** `PythonStdioTransport` starts `03_run_stdio_server.py` in its own subprocess; that file calls `mcp.run(transport="stdio", show_banner=False)` under `if __name__ == "__main__":` and serves stdin/stdout until the client closes the connection. The client connects to it and gets `data: 5` from the same `add` tool.
+- **The transport class tells you how you are connected.** `client.transport` is `PythonStdioTransport`; the server's name, `notes`, still comes through the protocol handshake. The in-process test shortcut is not used here; this client talks to a real server process.
 - **Server output must not pollute stdout.** `log_file=Path("/dev/null")` discards the server's stderr (the FastMCP banner and startup logs) so this script's stdout is clean; in a real server keep logs on stderr and never print them to stdout.
 - **A stdio client needs the server's dependencies in the environment it launches.** Here `PythonStdioTransport` uses the current project's Python, so `fastmcp` is available. When another host launches your server, make sure FastMCP and your dependencies are installed in that environment (for example via a `uv` project).
 - **Next steps:** [Resources and prompts](/fastmcp/03-resources-and-prompts/) adds the other two primitives to this server; [Clients and transports](/fastmcp/06-clients-and-transports/) covers HTTP URLs, headers and client configuration in detail.
 
 <details>
-<summary>Full runnable script: <code>03_run_stdio.py</code></summary>
+<summary>Full runnable script: <code>03_run_stdio_server.py</code></summary>
 
 ```python
-import asyncio
-import sys
-from pathlib import Path
-
-from fastmcp import Client, FastMCP
-from fastmcp.client.transports import PythonStdioTransport
+from fastmcp import FastMCP
 
 mcp = FastMCP("notes")
 
@@ -271,14 +308,27 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
-if "--serve" in sys.argv:
-    mcp.run(transport="stdio")
-    raise SystemExit
+if __name__ == "__main__":
+    mcp.run(transport="stdio", show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>03_run_stdio_client.py</code></summary>
+
+```python
+import asyncio
+from pathlib import Path
+
+from fastmcp import Client
+from fastmcp.client.transports import PythonStdioTransport
 
 
 async def main() -> None:
     transport = PythonStdioTransport(
-        Path(__file__), args=["--serve"], log_file=Path("/dev/null")
+        script_path=Path(__file__).with_name("03_run_stdio_server.py"),
+        log_file=Path("/dev/null"),
     )
     async with Client(transport) as client:
         print("server:", client.server_info.name)
@@ -301,5 +351,5 @@ asyncio.run(main())
 - **`FastMCP("name")` is the server object.** Decorators register primitives on it; type hints and docstrings describe them to clients and models.
 - **A typed tool is a schema.** `@mcp.tool` turns a function signature into JSON Schema and its docstring into the description; design both for the model.
 - **Validate through the client.** `call_tool()` returns structured content and `.data`; invalid arguments raise `ToolError` before the tool body runs.
-- **Test in-process first, then connect over a transport.** `Client(mcp)` is fast and local; `mcp.run(transport="stdio")` with a stdio client runs the same server the way real MCP hosts do.
+- **Connect over a real transport.** Over HTTP, start the server and client in separate terminals using `PORT` and `MCP_URL`; over stdio, `PythonStdioTransport` starts the server script automatically. The in-process test shortcut is for tests only.
 - **Keep stdout for protocol messages.** Logs belong on stderr, and a stdio server's environment must contain its dependencies.

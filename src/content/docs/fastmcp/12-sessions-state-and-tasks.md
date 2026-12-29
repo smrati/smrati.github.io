@@ -12,7 +12,7 @@ sidebar:
 
 Part of the [FastMCP course](/fastmcp/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
-FastMCP 4's default client negotiates the modern MCP protocol (`2026-07-28`), where every request stands alone and in-memory connection state disappears when the call returns. Remembering anything across calls is therefore an explicit choice: request-scoped context state for one call, server-side session state keyed to a session ID or authenticated user for cross-call state, or an application store for data shared by everyone. This tutorial verifies each option offline, including runnable background tasks from the `fastmcp[tasks]` extension, then explains per-user sessions and storage backends.
+FastMCP 4's default client negotiates the modern MCP protocol (`2026-07-28`), where every request stands alone and in-memory connection state disappears when the call returns. Remembering anything across calls is therefore an explicit choice: request-scoped context state for one call, server-side session state keyed to a session ID or authenticated user for cross-call state, or an application store for data shared by everyone. This tutorial verifies each option with a real server and client running as separate local HTTP processes, including runnable background tasks from the `fastmcp[tasks]` extension, then explains per-user sessions and storage backends.
 
 ---
 
@@ -37,7 +37,7 @@ FastMCP 4's default client negotiates the modern MCP protocol (`2026-07-28`), wh
 
 - Python 3.11 or newer (`fastmcp==4.2.12` requires Python 3.11+)
 - [uv](https://docs.astral.sh/uv/)
-- **No API key and no `.env` file.** Every runnable lesson uses in-process FastMCP servers and clients; background-task lessons use the `fastmcp[tasks]` extra.
+- **No API key and no `.env` file.** Every runnable lesson runs a separate server and client over local HTTP; background-task lessons use the `fastmcp[tasks]` extra.
 
 ### Install dependencies
 
@@ -49,12 +49,14 @@ uv add fastmcp "fastmcp[tasks]"
 
 The lessons were verified with `fastmcp==4.2.12` and `mcp==2.4.1`.
 
+Each lesson has two files in the same demo project: `NN_topic_server.py` and `NN_topic_client.py`. The server reads `PORT` (default `8000`) and binds `127.0.0.1`; the client reads `MCP_URL` (default `http://127.0.0.1:<PORT>/mcp`). Run the server in terminal 1 and the client in terminal 2, as shown in each expected-output caption. A real MCP server and client are separate processes and usually separate projects; the two files share one `uv` project here for convenience, while production can package and deploy the server independently (stdio executable or HTTP service) from any client repository.
+
 :::caution
 FastMCP's default session state store is in memory and process-local: state is lost when the server restarts and is not shared between replicas unless you configure a shared store. On an unauthenticated server, a `SessionId` is a bearer handle — anyone holding the ID can read and write that session. Do not treat unauthenticated session state as a boundary between tenants; use authentication with per-user sessions instead (see [Auth and security](/fastmcp/11-auth-and-security/)).
 :::
 
 :::note
-Expected outputs below were captured from actual runs of the full scripts and are deterministic; random session IDs are never printed. Focus snippets assume the imports, `mcp` server and helpers defined in the full script in the same section. FastMCP 4's `Client` negotiates protocol `2026-07-28` by default, so context state is scoped to one request; the first lesson demonstrates that behavior and the second shows the durable session API. Each full script disables FastMCP's own logging so the expected output contains only the script's prints. The task lessons require the `fastmcp[tasks]` extra and use a deterministic short sleep so scripts exit quickly; task IDs are random and are never printed.
+Expected outputs below were captured by running each server script in one process and its client script in another over real HTTP, and show deterministic client stdout. Server startup and request logs are omitted, and random session IDs and task IDs are never printed. Focus snippets assume the imports, server definitions and client helpers from the full scripts in the same section. FastMCP 4's `Client` negotiates protocol `2026-07-28` by default, so context state is scoped to one request; the first lesson demonstrates that behavior and the second shows the durable session API. The task lessons require the `fastmcp[tasks]` extra and use a deterministic short sleep so scripts exit quickly; task IDs are random and are never printed.
 :::
 
 ---
@@ -65,7 +67,9 @@ FastMCP injects a `Context` when a tool declares a `ctx: Context` parameter. `aw
 
 Values are JSON-serializable by default (`dict`, `list`, `str`, `int`, and so on). For a non-serializable object such as a client or connection handle, pass `serializable=False`; those values go into a request-scoped dictionary and are available only for the current MCP request. Older handshake-era connections (a `Client` created with `mode="legacy"`) do persist `ctx` state across calls, but modern clients do not, so do not build cross-call behavior on it. For durable state, continue to lesson 3. See [Session state](https://gofastmcp.com/docs/servers/sessions) and [Context state](https://gofastmcp.com/docs/python-sdk/fastmcp-server-context).
 
-`01_context_state.py` — focus on reading and writing request-scoped context state inside one tool call (assumes `mcp` and `Context` from the full script):
+The server below registers both tools; the client calls them over HTTP while the server process keeps running.
+
+`01_context_state_server.py` — focus on reading and writing request-scoped context state inside one tool call (assumes `mcp` and `Context` from the full server script):
 
 ```python
 @mcp.tool
@@ -77,7 +81,7 @@ async def bump(ctx: Context) -> int:
     return count
 ```
 
-Expected output (`uv run 01_context_state.py`, full script below):
+Expected output (terminal 1: `uv run 01_context_state_server.py`; terminal 2: `uv run 01_context_state_client.py` — full scripts below; server logs are omitted):
 
 ```text
 first bump: 1
@@ -87,20 +91,19 @@ same-call object: object
 
 What to notice:
 
-- **Two calls on one `Client` connection both return `1`.** Each request starts with fresh context state on the default modern protocol; the client staying connected does not make `ctx` state persistent.
+- **Two calls from one HTTP `Client` both return `1`.** Each request starts with fresh context state on the default modern protocol; the client staying connected does not make `ctx` state persistent.
 - **`set_state` and `get_state` do work within a request.** `bump` increments and returns `1` during its call, and `scratch` stores and reads a non-serializable `object()` inside its own call using `serializable=False`.
 - **Request-scoped non-serializable state is not a cache.** A value stored with `serializable=False` is gone after the tool returns; JSON-compatible values stored normally also live only with the request on modern connections.
 - **Request state and session state solve different problems.** Use `ctx` state for middleware-to-handler handoff inside one call, covered in [Context and interactions](/fastmcp/05-context-and-interactions/) and [Middleware, observability and versioning](/fastmcp/10-middleware-observability-versioning/); use `SessionId` or `UserSession` for values that must survive to the next call.
 
 <details>
-<summary>Full runnable script: <code>01_context_state.py</code></summary>
+<summary>Full runnable script: <code>01_context_state_server.py</code></summary>
 
 ```python
-import asyncio
-import logging
-from fastmcp import Client, Context, FastMCP
+import os
 
-logging.disable(logging.CRITICAL)
+from fastmcp import Context, FastMCP
+
 mcp = FastMCP("context-state-demo")
 
 
@@ -121,11 +124,30 @@ async def scratch(ctx: Context) -> str:
     return f"same-call object: {type(handle).__name__}"
 
 
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>01_context_state_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         first = (await client.call_tool("bump", {})).data
         second = (await client.call_tool("bump", {})).data
         scratch_result = (await client.call_tool("scratch", {})).data
+
     print("first bump:", first)
     print("second bump:", second)
     print(scratch_result)
@@ -147,7 +169,7 @@ For state that must survive across tool calls, FastMCP 4 provides **session stat
 
 The ID is real and owned: passing an ID that was never created, or one that has ended, raises `Invalid or unknown session` rather than quietly starting a fresh bucket. `session.clear()` empties a session while keeping its ID valid; `end_session` retires the ID entirely. The bucket is stored in the server's `session_state_store` (in memory by default), so values must be JSON-serializable. On an unauthenticated server every caller shares one anonymous namespace, which makes the ID a bearer capability — fine for a single trusted client, not a multi-tenant boundary. Under authentication the principal is part of the storage key, as section 5 explains; see [Auth and security](/fastmcp/11-auth-and-security/) for the token side.
 
-`02_session_state.py` — focus on adding a provider and reading or writing a session bucket resolved from the caller's `session_id` (assumes `mcp`, `SessionId`, `get_session` from the full script):
+`02_session_state_server.py` — focus on adding a provider and reading or writing a session bucket resolved from the caller's `session_id` (assumes `mcp`, `SessionId`, `get_session` from the full server script):
 
 ```python
 mcp.add_provider(SessionProvider())
@@ -163,7 +185,7 @@ async def add_to_cart(item: str, session_id: SessionId) -> int:
     return len(cart)
 ```
 
-Expected output (`uv run 02_session_state.py`, full script below; session IDs are random and are not printed):
+Expected output (terminal 1: `uv run 02_session_state_server.py`; terminal 2: `uv run 02_session_state_client.py` — full scripts below; session IDs are random and not printed):
 
 ```text
 tools: ['add_to_cart', 'cart_size', 'create_session', 'end_session']
@@ -176,23 +198,21 @@ A after end: Invalid or unknown session.
 
 What to notice:
 
-- **Session state persists across calls when the same ID is passed.** Session A adds `apple` then `pear` and its size is `2`; control returns to the same server and store on each call.
+- **Session state persists across calls when the same ID is passed.** Session A adds `apple` then `pear` over separate HTTP requests and its size is `2`; each request reaches the same server process and store.
 - **Different session IDs are isolated buckets.** Session B adds only `plum` and reports size `1`, even though A has two items. `create_session` returned two different IDs, and the script never prints the random values.
 - **Ending a session makes its ID stop resolving.** After `end_session` on A, the next `cart_size` call raises `Invalid or unknown session.`; the tool never runs on a vanished bucket.
 - **`SessionProvider` is what makes IDs mintable.** Without it there are no `create_session` or `end_session` tools, so IDs cannot be created and `get_session` rejects calls. Use `session.clear()` when you want to reset contents but keep the session usable.
 
 <details>
-<summary>Full runnable script: <code>02_session_state.py</code></summary>
+<summary>Full runnable script: <code>02_session_state_server.py</code></summary>
 
 ```python
-import asyncio
-import logging
-from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
+import os
+
+from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_session
 from fastmcp.server.sessions import SessionId, SessionProvider
 
-logging.disable(logging.CRITICAL)
 mcp = FastMCP("session-cart")
 mcp.add_provider(SessionProvider())
 
@@ -214,8 +234,27 @@ async def cart_size(session_id: SessionId) -> int:
     return len(await session.get("cart", default=[]))
 
 
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>02_session_state_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         names = sorted(tool.name for tool in await client.list_tools())
         id_a = (await client.call_tool("create_session", {})).data
         id_b = (await client.call_tool("create_session", {})).data
@@ -240,6 +279,7 @@ async def main() -> None:
     assert id_a != id_b
     assert (a1, a2, a_size) == (1, 2, 2)
     assert (b1, b_size) == (1, 1)
+    assert ended == "session ended"
     assert after_end == "Invalid or unknown session."
 
 
@@ -253,11 +293,11 @@ if __name__ == "__main__":
 
 ## 4. Session state vs an application-wide store
 
-Session state is deliberately per session ID. Some data should instead be shared by every caller: a global rate counter, a feature flag cache, a job queue or a shared inventory. In Python, a module-level dictionary is the simplest application-wide store — every request handled by that server process sees it. The example increments both a per-session cart and a module-level `ACTIVITY["adds"]` counter, then opens a second `Client` for session B while keeping session A's client alive.
+Session state is deliberately per session ID. Some data should instead be shared by every caller: a global rate counter, a feature flag cache, a job queue or a shared inventory. In Python, a module-level dictionary is the simplest application-wide store — every request handled by that server process sees it. The example increments both a per-session cart and a module-level `ACTIVITY["adds"]` counter, then opens a second HTTP `Client` for session B while keeping session A's client alive; every request reaches the same running server process.
 
 The contrast is the lesson: session state follows the session ID, while application memory follows the server process. That module-level dictionary is honest but limited — it is not durable, resets on restart and is not shared between multiple workers or replicas. For real cross-replica application data, use a database, cache or queue; for cross-replica session state, configure FastMCP's `session_state_store` (section 5). Also note that in this unauthenticated demo both anonymous clients share one namespace; with authentication, session state is walled off per principal while a module-level store would still be visible to everyone.
 
-`03_shared_vs_session.py` — focus on mixing a module-level application counter with session-scoped cart state (assumes `mcp`, `SessionId`, `get_session` and `ACTIVITY` from the full script):
+`03_shared_vs_session_server.py` — focus on mixing a module-level application counter with session-scoped cart state (assumes `mcp`, `SessionId`, `get_session` and `ACTIVITY` from the full server script):
 
 ```python
 ACTIVITY = {"adds": 0}
@@ -274,7 +314,7 @@ async def add_item(item: str, session_id: SessionId) -> str:
     return f"session_items={len(cart)} shared_adds={ACTIVITY['adds']}"
 ```
 
-Expected output (`uv run 03_shared_vs_session.py`, full script below; session IDs are random and not printed):
+Expected output (terminal 1: `uv run 03_shared_vs_session_server.py`; terminal 2: `uv run 03_shared_vs_session_client.py` — full scripts below; session IDs are random and not printed):
 
 ```text
 A add: session_items=1 shared_adds=1
@@ -291,16 +331,15 @@ What to notice:
 - **Choose the scope explicitly.** If every caller should see a value, put it in a real shared service or database (and scope it per tenant under auth); if it belongs to one conversation or customer, keep it in session state with `SessionId` or `UserSession`.
 
 <details>
-<summary>Full runnable script: <code>03_shared_vs_session.py</code></summary>
+<summary>Full runnable script: <code>03_shared_vs_session_server.py</code></summary>
 
 ```python
-import asyncio
-import logging
-from fastmcp import Client, FastMCP
+import os
+
+from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_session
 from fastmcp.server.sessions import SessionId, SessionProvider
 
-logging.disable(logging.CRITICAL)
 # Application-wide process memory: shared by every caller and lost on restart.
 ACTIVITY = {"adds": 0}
 
@@ -327,11 +366,29 @@ async def snapshot(session_id: SessionId) -> str:
     return f"session_items={len(cart)} shared_adds={ACTIVITY['adds']}"
 
 
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>03_shared_vs_session_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+
+
 async def main() -> None:
-    async with Client(mcp) as client_a:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client_a:
         session_a = (await client_a.call_tool("create_session", {})).data
         a_add = (await client_a.call_tool("add_item", {"item": "apple", "session_id": session_a})).data
-        async with Client(mcp) as client_b:
+        async with Client(url) as client_b:
             session_b = (await client_b.call_tool("create_session", {})).data
             b_add = (await client_b.call_tool("add_item", {"item": "pear", "session_id": session_b})).data
             b_view = (await client_b.call_tool("snapshot", {"session_id": session_b})).data
@@ -374,27 +431,25 @@ Session state lives in the server's storage backend: the `session_state_store` a
 
 FastMCP 4.2.12 implements the MCP background tasks extension (`io.modelcontextprotocol/tasks`, SEP-2663) through the optional `fastmcp-tasks` package, installed with the extra `fastmcp[tasks]`. Register `TasksExtension()` on the server with `add_extension`, then mark an async tool with `task=True`. `task=True` marks the tool as capable of background execution; the extension does the work. In FastMCP 4, `task=` is a tool-only keyword and must be used on async functions.
 
-On the client side, importing `fastmcp_tasks` anywhere in the process enables task support for FastMCP's `Client`. Once enabled, an ordinary `call_tool` transparently handles a tasked call: the server runs the work in the background while the client polls and returns the same result a synchronous call would have produced. Tasks are negotiated only over the modern `2026-07-28` protocol; a `mode="legacy"` client never triggers background execution.
+On the client side, importing `fastmcp_tasks` in the client process enables task support for FastMCP's `Client`. Once enabled, an ordinary `call_tool` over HTTP transparently handles a tasked call: the server runs the work in the background while the client polls and returns the same result a synchronous call would have produced. Tasks are negotiated only over the modern `2026-07-28` protocol; a `mode="legacy"` client never triggers background execution.
 
-`04_task_tool.py` — focus on registering the tasks extension, marking a tool with `task=True`, and calling it transparently (assumes imports from the full script):
+The server registers the extension and the tasked tool; the client only needs to enable tasks and connect to the URL.
+
+`04_task_tool_server.py` — focus on registering the tasks extension and marking a tool with `task=True` (assumes `mcp` and `TasksExtension` imports from the full server script):
 
 ```python
 mcp = FastMCP("background-demo")
 mcp.add_extension(TasksExtension())
+
 
 @mcp.tool(task=True)
 async def slow_sum(limit: int) -> str:
     """Sum 1..limit in the background."""
     await asyncio.sleep(0.05)
     return f"sum={sum(range(1, limit + 1))}"
-
-async def main() -> None:
-    async with Client(mcp) as client:
-        result = await client.call_tool("slow_sum", {"limit": 4})
-    print("result:", result.data)  # sum=10
 ```
 
-Expected output (`uv run 04_task_tool.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: `uv run 04_task_tool_server.py`; terminal 2: `uv run 04_task_tool_client.py` — full scripts below; no API key needed, deterministic, task IDs are random and not printed):
 
 ```text
 result: sum=10
@@ -404,20 +459,18 @@ What to notice:
 
 - **The extension must be registered.** `mcp.add_extension(TasksExtension())` supplies the task worker; a `task=True` tool on a server without the extension fails at startup.
 - **The tool must be `async def`.** FastMCP rejects `task=True` on a synchronous function at registration time.
-- **`call_tool` hides the polling.** Because `fastmcp_tasks` is imported, `Client` advertises task support, the server accepts the call as a task, and `call_tool` polls until the result is ready — the caller sees the same `result.data` as a synchronous call.
+- **`call_tool` hides the polling.** Because the client imports `fastmcp_tasks`, `Client` advertises task support over HTTP, the server accepts the call as a task, and `call_tool` polls until the result is ready — the caller sees the same `result.data` as a synchronous call.
 - **The default backend is in-memory and single-process.** `TasksExtension()` uses an in-memory backend by default; durable work across restarts or multiple workers needs a Redis/Valkey-backed configuration, covered in section 9.
 
 <details>
-<summary>Full runnable script: <code>04_task_tool.py</code></summary>
+<summary>Full runnable script: <code>04_task_tool_server.py</code></summary>
 
 ```python
 import asyncio
-import logging
+import os
 
-from fastmcp import Client, FastMCP
+from fastmcp import FastMCP
 from fastmcp_tasks import TasksExtension
-
-logging.disable(logging.CRITICAL)
 
 mcp = FastMCP("background-demo")
 mcp.add_extension(TasksExtension())
@@ -430,8 +483,27 @@ async def slow_sum(limit: int) -> str:
     return f"sum={sum(range(1, limit + 1))}"
 
 
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>04_task_tool_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import fastmcp_tasks  # importing fastmcp_tasks enables task support in Client
+from fastmcp import Client
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         result = await client.call_tool("slow_sum", {"limit": 4})
 
     print("result:", result.data)
@@ -448,13 +520,14 @@ if __name__ == "__main__":
 
 ## 7. Task handles and status
 
-When you need to return immediately, keep working, or inspect progress, call the tool with `call_tool_task(client, ...)` from `fastmcp_tasks`. It returns a `ToolTask` handle as soon as the server accepts the task. The handle exposes `task_id`, `status()`, `wait()`, `result()`, and `cancel()`. This script starts a task, checks its status, then waits for the final result.
+When you need to return immediately, keep working, or inspect progress, call the tool with `call_tool_task(client, ...)` from `fastmcp_tasks`. It returns a `ToolTask` handle as soon as the server accepts the task. The handle exposes `task_id`, `status()`, `wait()`, `result()`, and `cancel()`. The client script starts a task over HTTP, checks its status, then waits for the final result.
 
-`05_task_handle.py` — focus on getting a task handle and retrieving its result (assumes imports from the full script):
+`05_task_handle_client.py` — focus on getting a task handle and retrieving its result (assumes `os`, `Client`, and `call_tool_task` imports from the full client script):
 
 ```python
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         task = await call_tool_task(client, "slow_add", {"a": 2, "b": 3})
         status = await task.status()
         final = await task.result()
@@ -463,7 +536,7 @@ async def main() -> None:
     print("result:", final.data)
 ```
 
-Expected output (`uv run 05_task_handle.py`, no API key needed, deterministic, full script below; task IDs are random and not printed):
+Expected output (terminal 1: `uv run 05_task_handle_server.py`; terminal 2: `uv run 05_task_handle_client.py` — full scripts below; no API key needed, deterministic, task IDs are random and not printed):
 
 ```text
 accepted: True
@@ -479,16 +552,14 @@ What to notice:
 - **Task IDs are server-generated** and random, so print only stable booleans or counts around them.
 
 <details>
-<summary>Full runnable script: <code>05_task_handle.py</code></summary>
+<summary>Full runnable script: <code>05_task_handle_server.py</code></summary>
 
 ```python
 import asyncio
-import logging
+import os
 
-from fastmcp import Client, FastMCP
-from fastmcp_tasks import TasksExtension, call_tool_task
-
-logging.disable(logging.CRITICAL)
+from fastmcp import FastMCP
+from fastmcp_tasks import TasksExtension
 
 mcp = FastMCP("jobs-handle-demo")
 mcp.add_extension(TasksExtension())
@@ -501,8 +572,27 @@ async def slow_add(a: int, b: int) -> int:
     return a + b
 
 
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>05_task_handle_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+from fastmcp_tasks import call_tool_task
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         task = await call_tool_task(client, "slow_add", {"a": 2, "b": 3})
         status = await task.status()
         final = await task.result()
@@ -527,11 +617,12 @@ if __name__ == "__main__":
 
 `await task.cancel()` requests cooperative cancellation of a background task. `task.wait()` returns the terminal `cancelled` status once the worker stops, and `task.result()` raises `ToolError` when the task was cancelled (or fails). This is useful when a user closes a request or a job is no longer needed.
 
-`06_task_cancel.py` — focus on cancelling a task and handling the terminal result (assumes imports from the full script):
+`06_task_cancel_client.py` — focus on cancelling a task and handling the terminal result (assumes `asyncio`, `os`, `Client`, `ToolError`, and `call_tool_task` from the full client script):
 
 ```python
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         task = await call_tool_task(client, "wait_for", {"seconds": 5})
         await asyncio.sleep(0.05)
         await task.cancel()
@@ -539,7 +630,7 @@ async def main() -> None:
     print("cancelled status:", status.status)
 ```
 
-Expected output (`uv run 06_task_cancel.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: `uv run 06_task_cancel_server.py`; terminal 2: `uv run 06_task_cancel_client.py` — full scripts below; no API key needed, deterministic, task IDs are random and not printed):
 
 ```text
 cancelled status: cancelled
@@ -548,22 +639,19 @@ result raised ToolError: True
 
 What to notice:
 
-- **Cancellation is cooperative.** The client sends `tasks/cancel`; the worker stops at a cancellation point such as `asyncio.sleep()`, so design long-running tools to be cancellation-safe and idempotent.
+- **Cancellation is cooperative.** The client sends `tasks/cancel` over HTTP; the worker stops at a cancellation point such as `asyncio.sleep()`, so design long-running tools to be cancellation-safe and idempotent.
 - **The terminal status is `cancelled`.** `wait()` returns the task status object; `result()` then raises `ToolError` because the task did not complete.
 - **Do not print raw task IDs or error messages containing them.** The random task ID is not useful in expected output; assert stable booleans instead.
 
 <details>
-<summary>Full runnable script: <code>06_task_cancel.py</code></summary>
+<summary>Full runnable script: <code>06_task_cancel_server.py</code></summary>
 
 ```python
 import asyncio
-import logging
+import os
 
-from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
-from fastmcp_tasks import TasksExtension, call_tool_task
-
-logging.disable(logging.CRITICAL)
+from fastmcp import FastMCP
+from fastmcp_tasks import TasksExtension
 
 mcp = FastMCP("jobs-cancel-demo")
 mcp.add_extension(TasksExtension())
@@ -576,8 +664,28 @@ async def wait_for(seconds: float) -> str:
     return "done"
 
 
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>06_task_cancel_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+from fastmcp_tasks import call_tool_task
+
+
 async def main() -> None:
-    async with Client(mcp) as client:
+    url = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")
+    async with Client(url) as client:
         task = await call_tool_task(client, "wait_for", {"seconds": 5})
         await asyncio.sleep(0.05)
         await task.cancel()
@@ -619,7 +727,7 @@ Operational rules that matter in day-to-day agent systems:
 
 ## 10. What to take away
 
-- **Modern MCP requests are stateless.** On FastMCP 4's default `2026-07-28` connections, `ctx.set_state` lives for one request; two calls on the same `Client` do not share it. Use `serializable=False` only for non-serializable objects needed during that one request.
+- **Modern MCP requests are stateless.** On FastMCP 4's default `2026-07-28` connections, `ctx.set_state` lives for one request; two calls from the same HTTP `Client` do not share it. Use `serializable=False` only for non-serializable objects needed during that one request.
 - **Use `SessionId` + `SessionProvider` for cross-call state.** `create_session` mints an owned ID, `get_session(id)` returns the session bucket, tools pass the ID back, and `end_session` retires it; `session.clear()` resets contents without ending the ID.
 - **Keep per-session state separate from application state.** Session state is isolated per ID (and per authenticated principal); a module-level dict is shared process memory that resets on restart and is not multi-worker safe.
 - **`UserSession` gives one bucket per authenticated user** and requires auth; production session state can use a shared `session_state_store`, while the default in-memory store is process-local and loses state on restart.
