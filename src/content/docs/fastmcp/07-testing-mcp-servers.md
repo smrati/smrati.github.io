@@ -1,6 +1,6 @@
 ---
 title: "FastMCP: Testing MCP servers"
-description: "Testing FastMCP servers in-process and over real transports with plain Python asserts, error paths, test doubles and stdio smoke tests"
+description: "Testing FastMCP servers with fast in-process unit tests and a real stdio process smoke test, using plain Python asserts, error paths and test doubles"
 date: 2026-12-29
 sidebar:
   order: 8
@@ -12,7 +12,7 @@ sidebar:
 
 Part of the [FastMCP course](/fastmcp/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
 
-MCP servers are ordinary Python objects, so most of your tests do not need a subprocess, a port or a model. FastMCP's `Client` can talk to your server over an in-memory transport using the same protocol methods real clients use. This tutorial covers in-process client tests, validation and error paths, deterministic test doubles for LLM-backed tools, and a transport smoke test that launches the server as a subprocess.
+MCP servers are ordinary Python objects, so most of your tests do not need a subprocess, a port or a model. FastMCP's `Client` can talk to your server over an in-memory transport using the same protocol methods real clients use. This tutorial labels those **fast in-process unit tests** clearly, then adds a **real process smoke test** with separate `04_stdio_smoke_test_server.py` and `04_stdio_smoke_test_client.py` files: the client launches the server as a subprocess over stdio. In production the server and client are separate processes and usually separate projects; the smoke test mirrors that boundary.
 
 ---
 
@@ -50,23 +50,25 @@ These lessons never call a real model and never need credentials. Do not paste r
 :::
 
 :::note
-All expected outputs below are deterministic and come from actual runs of the full scripts on this page; this page has no model calls, so there is no wording variation. Passing the `FastMCP` server object directly to `Client(mcp)` uses FastMCP's in-memory transport, which starts the server lifespan when the client connects and shuts it down when the client exits.
+All expected outputs below are deterministic and come from actual runs of the full scripts on this page; this page has no model calls, so there is no wording variation. Lessons 2–4 are **fast in-process unit tests**: passing the `FastMCP` server object directly to `Client(mcp)` uses FastMCP's in-memory transport, which starts the server lifespan when the client connects and shuts it down when the client exits. Lesson 5 is a **real process smoke test** with separate server and client files: the client spawns the server over stdio and exits cleanly.
 :::
 
 The table below summarizes where each test style fits:
 
 | Test style | Transport | Relative speed | Catches |
 | --- | --- | --- | --- |
-| In-process `Client(mcp)` | In-memory | Fastest | Tool, resource and prompt behavior; schemas; errors; lifespan |
-| Fake dependency + `Client(mcp)` | In-memory | Fastest | Prompt construction and wrapper logic without real LLM calls |
-| Subprocess smoke test | stdio | Slower | Startup, imports, environment and wire-level stdio behavior |
+| Fast in-process unit test: `Client(mcp)` | In-memory | Fastest | Tool, resource and prompt behavior; schemas; errors; lifespan |
+| Fast in-process unit test: fake dependency + `Client(mcp)` | In-memory | Fastest | Prompt construction and wrapper logic without real LLM calls |
+| Subprocess smoke test (separate server/client files) | stdio | Slower | Startup, imports, environment and wire-level stdio behavior |
 | HTTP app test | ASGI / HTTP | Medium | Middleware, auth, headers and HTTP session behavior |
+
+Lessons 2–4 run directly with `uv run <test>.py` and define their server fixture inline for brevity. Lesson 5 uses two files: save `04_stdio_smoke_test_server.py` and `04_stdio_smoke_test_client.py` in the same directory and run only the client; it starts the server automatically.
 
 ---
 
 ## 2. Test a server in-process
 
-Pass the server object straight to `Client`. Calls still go through the MCP protocol — `list_tools`, `call_tool`, `read_resource` and `get_prompt` — but there is no subprocess and no network port. Assert on the contracts clients depend on: tool names, result data, resource text and prompt messages.
+**Fast in-process unit test pattern.** Pass the server object straight to `Client`. Calls still go through the MCP protocol — `list_tools`, `call_tool`, `read_resource` and `get_prompt` — but there is no subprocess and no network port. Assert on the contracts clients depend on: tool names, result data, resource text and prompt messages. For brevity the test script defines the server fixture inline; in your project you can import the `mcp` object from a separate server module.
 
 `01_in_process_test.py` — focus on connecting an in-process client and asserting on its protocol results (assumes the server objects defined in the full script):
 
@@ -87,7 +89,7 @@ async def main():
         assert message == "Review this topic: mcp"
 ```
 
-Expected output (`uv run 01_in_process_test.py`, full script below):
+Expected output (`uv run 01_in_process_test.py` — fast in-process unit test, run directly; full script below):
 
 ```text
 tools: ['add']
@@ -159,7 +161,7 @@ asyncio.run(main())
 
 ## 3. Test validation and error paths
 
-Happy-path tests are not enough: agents send wrong types, omit arguments and trigger business-rule failures. In FastMCP 4.2.12, both schema validation failures and exceptions raised inside a tool surface in the client as `ToolError`. Assert the exception type and a stable substring of the message rather than the full Pydantic formatting.
+**Fast in-process unit test pattern.** Happy-path tests are not enough: agents send wrong types, omit arguments and trigger business-rule failures. In FastMCP 4.2.12, both schema validation failures and exceptions raised inside a tool surface in the client as `ToolError`. Assert the exception type and a stable substring of the message rather than the full Pydantic formatting.
 
 `02_error_paths.py` — focus on asserting both domain errors and schema validation errors via the client (assumes `divide`, `withdraw` and `ToolError` from the full script):
 
@@ -178,7 +180,7 @@ async def check_errors(client):
             assert expected in str(exc)
 ```
 
-Expected output (`uv run 02_error_paths.py`, full script below):
+Expected output (`uv run 02_error_paths.py` — fast in-process unit test, run directly; full script below):
 
 ```text
 ok: 70.0 is_error: False
@@ -258,7 +260,7 @@ asyncio.run(main())
 
 ## 4. Test an LLM-backed tool with a fake
 
-When a tool calls a model or another external service, do not make the unit test depend on that service. Inject the dependency through a small server factory, then pass a deterministic test double from the test. The fake only needs the same method shape your tool uses (here `.invoke(prompt) -> str`).
+**Fast in-process unit test pattern.** When a tool calls a model or another external service, do not make the unit test depend on that service. Inject the dependency through a small server factory, then pass a deterministic test double from the test. The fake only needs the same method shape your tool uses (here `.invoke(prompt) -> str`).
 
 `03_fake_llm_test.py` — focus on the server factory that takes the LLM dependency (assumes `Client` and `FakeLLM` from the full script):
 
@@ -274,7 +276,7 @@ def build_server(llm):
     return mcp
 ```
 
-Expected output (`uv run 03_fake_llm_test.py`, no API key needed, full script below):
+Expected output (`uv run 03_fake_llm_test.py` — fast in-process unit test, no API key needed and run directly; full script below):
 
 ```text
 result: Printer needs a reboot.
@@ -336,26 +338,23 @@ asyncio.run(main())
 
 ## 5. Smoke-test the stdio transport
 
-In-process tests prove behavior, not that the server starts as its own process. A transport smoke test writes a tiny server to a temporary file, launches it with `PythonStdioTransport`, and makes one real call through `Client(transport)`. Keep these tests small and few: they are slower than in-process tests and their job is to catch startup, import, argument and protocol-wiring failures.
+In-process tests prove behavior, not that the server starts as its own process. This lesson is a **real process smoke test** with two separate files: `04_stdio_smoke_test_server.py` is a complete standalone stdio server, and `04_stdio_smoke_test_client.py` launches it with `PythonStdioTransport` and makes one real call through `Client(transport)`. Save both files in the same directory and run only the client. Keep these tests small and few: they are slower than in-process tests and their job is to catch startup, import, argument and protocol-wiring failures.
 
-`04_stdio_smoke_test.py` — focus on connecting to the temporary server over stdio (assumes `SERVER`, `tempfile`, `Path` and `PythonStdioTransport` from the full script):
+`04_stdio_smoke_test_client.py` — focus on connecting to the separate server file over stdio (assumes `SERVER`, `sys`, `Client` and `PythonStdioTransport` from the full script):
 
 ```python
 async def main():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "server.py"
-        path.write_text(SERVER)
-        transport = PythonStdioTransport(script_path=path, python_cmd=sys.executable)
-        async with Client(transport) as client:
-            names = [t.name for t in await client.list_tools()]
-            result = await client.call_tool("add", {"a": 4, "b": 5})
-            print("tools:", names)
-            print("result:", result.data)
-            assert names == ["add"]
-            assert result.data == 9
+    transport = PythonStdioTransport(script_path=SERVER, python_cmd=sys.executable)
+    async with Client(transport) as client:
+        names = [t.name for t in await client.list_tools()]
+        result = await client.call_tool("add", {"a": 4, "b": 5})
+        print("tools:", names)
+        print("result:", result.data)
+        assert names == ["add"]
+        assert result.data == 9
 ```
 
-Expected output (`uv run 04_stdio_smoke_test.py`, full script below):
+Expected output (`uv run 04_stdio_smoke_test_client.py` — starts the server automatically; full scripts below):
 
 ```text
 tools: ['add']
@@ -365,51 +364,62 @@ PASS: stdio subprocess smoke test
 
 What to notice:
 
-- **This crosses a process boundary.** `PythonStdioTransport` launches the temporary `server.py` as a subprocess and talks MCP over stdin/stdout, so it catches failures an in-process `Client(mcp)` cannot.
-- **`python_cmd=sys.executable` uses the current environment.** The temporary server imports `fastmcp` from the same `uv` environment as the test. A real deployment may launch the server in an isolated environment, so its dependencies must be declared there; see [Clients and transports](/fastmcp/06-clients-and-transports/) and [Deployment and production](/fastmcp/13-deployment-production/).
-- **The temporary server calls `mcp.run(show_banner=False)`** and disables logging so the captured output stays clean. Leave logs and the banner on for real servers; they help diagnose startup problems.
+- **This crosses a process boundary.** `PythonStdioTransport` launches `04_stdio_smoke_test_server.py` as a subprocess and talks MCP over stdin/stdout, so it catches failures an in-process `Client(mcp)` cannot. Unlike the unit tests above, the client does not import the server object.
+- **`python_cmd=sys.executable` uses the current environment.** The server file is resolved relative to the client file with `Path(__file__).with_name("04_stdio_smoke_test_server.py")`, and it imports `fastmcp` from the same `uv` environment as the test. A real deployment may launch the server in an isolated environment, so its dependencies must be declared there; see [Clients and transports](/fastmcp/06-clients-and-transports/) and [Deployment and production](/fastmcp/13-deployment-production/).
+- **The server is a complete entrypoint.** `04_stdio_smoke_test_server.py` calls `mcp.run(transport="stdio", show_banner=False)` under `if __name__ == "__main__":` and disables logging so the captured output stays clean. Leave logs and the banner on for real servers; they help diagnose startup problems.
 - **Prefer `asgi_client` for the same check over HTTP.** `fastmcp.utilities.tests.asgi_client(mcp, transport="http")` builds the real Starlette app in-process and yields a connected `Client` without a port or uvicorn, so middleware, headers and HTTP session behavior are exercised quickly. Use `mcp.http_app()` directly when you need the ASGI app object for your own server or middleware tests.
-- **Use transport tests as smoke tests, not your whole suite.** Keep the bulk of assertions in fast in-process tests and add one stdio or HTTP test for the deployment boundary.
+- **Use transport tests as smoke tests, not your whole suite.** Keep the bulk of assertions in fast in-process unit tests (lessons 2–4) and add one stdio or HTTP test for the deployment boundary.
 
 <details>
-<summary>Full runnable script: <code>04_stdio_smoke_test.py</code></summary>
+<summary>Full runnable script: <code>04_stdio_smoke_test_server.py</code></summary>
 
 ```python
-import asyncio
-import sys
-import tempfile
-from pathlib import Path
-from fastmcp import Client
-from fastmcp.client.transports import PythonStdioTransport
+import logging
 
-SERVER = '''import logging
 logging.disable(logging.CRITICAL)
+
 from fastmcp import FastMCP
 
 mcp = FastMCP("stdio-demo")
+
 
 @mcp.tool
 def add(a: int, b: int) -> int:
     """Add two integers."""
     return a + b
 
+
 if __name__ == "__main__":
-    mcp.run(show_banner=False)
-'''
+    mcp.run(transport="stdio", show_banner=False)
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>04_stdio_smoke_test_client.py</code></summary>
+
+```python
+import asyncio
+import sys
+from pathlib import Path
+
+from fastmcp import Client
+from fastmcp.client.transports import PythonStdioTransport
+
+SERVER = Path(__file__).with_name("04_stdio_smoke_test_server.py")
+
 
 async def main():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "server.py"
-        path.write_text(SERVER)
-        transport = PythonStdioTransport(script_path=path, python_cmd=sys.executable)
-        async with Client(transport) as client:
-            names = [t.name for t in await client.list_tools()]
-            result = await client.call_tool("add", {"a": 4, "b": 5})
-            print("tools:", names)
-            print("result:", result.data)
-            assert names == ["add"]
-            assert result.data == 9
+    transport = PythonStdioTransport(script_path=SERVER, python_cmd=sys.executable)
+    async with Client(transport) as client:
+        names = [t.name for t in await client.list_tools()]
+        result = await client.call_tool("add", {"a": 4, "b": 5})
+        print("tools:", names)
+        print("result:", result.data)
+        assert names == ["add"]
+        assert result.data == 9
     print("PASS: stdio subprocess smoke test")
+
 
 asyncio.run(main())
 ```
@@ -420,8 +430,8 @@ asyncio.run(main())
 
 ## 6. What to take away
 
-- **Use `Client(mcp)` for fast, protocol-level in-process tests** of tools, resources, prompts, schemas and lifespans.
+- **Use `Client(mcp)` for fast in-process unit tests** of tools, resources, prompts, schemas and lifespans; keep this pattern clearly labeled as a test fixture.
 - **Test error paths explicitly:** validation failures and tool exceptions arrive as `ToolError`; assert stable substrings and fail if a call unexpectedly succeeds.
 - **Inject dependencies and use fakes for LLM-backed tools** so unit tests stay offline and deterministic.
-- **Add one transport smoke test** (stdio with `PythonStdioTransport`, or HTTP with `asgi_client` / `mcp.http_app()`) to catch process and startup bugs.
+- **Add one real process smoke test** with separate `04_stdio_smoke_test_server.py` and `04_stdio_smoke_test_client.py` files (or HTTP with `asgi_client` / `mcp.http_app()`) to catch process and startup bugs.
 - **Keep the in-process layer as your main test suite** and verify the transport layer against the same server before shipping; see [Clients and transports](/fastmcp/06-clients-and-transports/), [Integrating with agents](/fastmcp/08-integrating-with-agents/) and [Deployment and production](/fastmcp/13-deployment-production/).

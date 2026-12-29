@@ -10,9 +10,9 @@ sidebar:
 
 > **Audience:** AI engineers new to the Agent2Agent protocol who want a correct mental model and the core SDK objects before building a server or client.
 
-Part of the [A2A Protocol course](/a2a/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable script is in the collapsible **Full runnable script** block in the same section — copy it into a new file, run it, and compare the output with the expected output shown above it.
+Part of the [A2A Protocol course](/a2a/00-course-map/). **Each lesson starts with a short focus snippet** that shows only the concept; the complete, runnable scripts are in the collapsible **Full runnable script** blocks in the same section — copy them into files, run them, and compare the output with the expected output shown above it.
 
-The Agent2Agent (A2A) protocol is an open standard for communication between opaque agentic applications over HTTP. Version 1.0 defines a protobuf data model with JSON-RPC 2.0, HTTP+JSON and gRPC bindings, and the Python SDK (`a2a-sdk==1.4.1`) exposes that model as generated types in `a2a.types`. This tutorial builds the core objects with the SDK, inspects their normalized fields, and runs one in-process request through the SDK's request handler. It calls no model, needs no API key, and makes no network requests.
+The Agent2Agent (A2A) protocol is an open standard for communication between opaque agentic applications over HTTP. Version 1.0 defines a protobuf data model with JSON-RPC 2.0, HTTP+JSON and gRPC bindings, and the Python SDK (`a2a-sdk==1.4.1`) exposes that model as generated types in `a2a.types`. This tutorial builds the core objects with the SDK, inspects their normalized fields, and then serves a minimal echo agent from a real local A2A server and calls it from a separate client process over HTTP. It calls no model and needs no API key; the round-trip example only uses a loopback socket on `127.0.0.1`.
 
 ---
 
@@ -24,7 +24,7 @@ The Agent2Agent (A2A) protocol is an open standard for communication between opa
 4. [Messages and Parts](#4-messages-and-parts)
 5. [Tasks, statuses and Artifacts](#5-tasks-statuses-and-artifacts)
 6. [Response shapes: Messages, Tasks and stream events](#6-response-shapes-messages-tasks-and-stream-events)
-7. [A minimal in-process SendMessage round trip](#7-a-minimal-in-process-sendmessage-round-trip)
+7. [A minimal SendMessage round trip](#7-a-minimal-sendmessage-round-trip)
 8. [A2A vs MCP and v1.0 changes](#8-a2a-vs-mcp-and-v10-changes)
 9. [What to take away](#9-what-to-take-away)
 
@@ -36,7 +36,7 @@ The Agent2Agent (A2A) protocol is an open standard for communication between opa
 
 - Python 3.10 or newer (`a2a-sdk==1.4.1` declares `Requires-Python: >=3.10`)
 - [uv](https://docs.astral.sh/uv/) (or pip/venv — the imports are the same)
-- **No API key, model endpoint or `.env` file is needed.** Every script runs offline against the SDK and its in-process request handler; there is no network call and no model.
+- **No API key, model endpoint or `.env` file is needed.** The model-only scripts run offline against the SDK; the round-trip lesson starts a local server on `127.0.0.1` (default port `8000`) and connects a separate client process over HTTP. There is no model call and no external network call.
 
 ### Install dependencies
 
@@ -51,7 +51,7 @@ These lessons need no `.env` file and no API key. If you extend an example to ca
 :::
 
 :::note
-The expected outputs below were captured from actual runs of the full scripts with `a2a-sdk==1.4.1` on Python 3.14. Every full script includes deterministic `assert` lines and fixes any IDs it prints; there are no model calls, no listening sockets and no random output. Focus snippets are excerpts from the same section's full script and assume its imports and objects. Because the SDK uses protobuf-generated types, Python attributes are `snake_case` (`message_id`, `context_id`, `supported_interfaces`) while JSON on the wire is `camelCase` (`messageId`, `contextId`, `supportedInterfaces`). This course targets A2A v1.0: older v0.3 examples use different operation names, separate `TextPart`/`FilePart`/`DataPart` types, `kind` discriminators and lowercase enum strings, so do not mix them with the code below.
+The expected outputs below were captured from actual runs of the full scripts with `a2a-sdk==1.4.1` on Python 3.14. The model-only scripts are single-file and deterministic; the round-trip lesson runs `04_roundtrip_server.py` in one terminal and `04_roundtrip_client.py` in another, and the expected output shows the client's stdout. A real A2A server and client are separate services and often separate projects; for these tutorials both files live in the same demo project so you do not need two `uv` projects. The server binds `127.0.0.1` and reads `PORT` (default `8000`), the client reads `A2A_BASE_URL` (default `http://127.0.0.1:8000`), and the Agent Card advertises the same local endpoint. Every full script includes deterministic `assert` lines; the client does not print generated task/context/message IDs or timestamps, and uvicorn logs stay in the server terminal. Focus snippets are excerpts from the same section's full script and assume its imports and objects. Because the SDK uses protobuf-generated types, Python attributes are `snake_case` (`message_id`, `context_id`, `supported_interfaces`) while JSON on the wire is `camelCase` (`messageId`, `contextId`, `supportedInterfaces`). This course targets A2A v1.0: older v0.3 examples use different operation names, separate `TextPart`/`FilePart`/`DataPart` types, `kind` discriminators and lowercase enum strings, so do not mix them with the code below.
 :::
 
 ---
@@ -128,7 +128,7 @@ report_message = new_message(
 report_message.message_id = "msg-002"
 
 print(get_message_text(report_message))       # Order 42 is ready.
-print(get_data_parts(report_message.parts))   # [{'order_id': 42.0, 'status': 'ready'}]
+print([dict(sorted(d.items())) for d in get_data_parts(report_message.parts)])  # [{'order_id': 42.0, 'status': 'ready'}]
 ```
 
 Expected output (`uv run 01_message_and_parts.py`, no API key needed, deterministic, full script below):
@@ -186,7 +186,7 @@ print("context id:", user_message.context_id)
 print("user text:", get_message_text(user_message))
 print("report parts:", ", ".join(p.WhichOneof("content") for p in report_message.parts))
 print("report text:", get_message_text(report_message))
-print("report data:", get_data_parts(report_message.parts))
+print("report data:", [dict(sorted(d.items())) for d in get_data_parts(report_message.parts)])
 
 assert user_message.role == Role.ROLE_USER
 assert len(user_message.parts) == 1
@@ -398,19 +398,20 @@ assert artifact_event.last_chunk is True
 
 ---
 
-## 7. A minimal in-process SendMessage round trip
+## 7. A minimal SendMessage round trip
 
-The pieces above become a working A2A interaction once an `AgentExecutor` is wired to `DefaultRequestHandler`. The handler receives a `SendMessageRequest`, builds a `RequestContext`, runs the executor and turns the events the executor enqueues into the response. The executor below enqueues a single `Message`, so the interaction is stateless and the handler returns a `Message` directly — no task is created. No HTTP server or socket is involved in this lesson.
+The pieces above become a working A2A interaction once an `AgentExecutor` is wired to `DefaultRequestHandler` and served over HTTP. The handler receives a `SendMessageRequest`, builds a `RequestContext`, runs the executor and turns the events the executor enqueues into the response. The executor below enqueues a single `Message`, so the interaction is stateless and the handler returns a `Message` directly — no task is created. Run `04_roundtrip_server.py` in one terminal and `04_roundtrip_client.py` in another: the client resolves the Agent Card and sends one JSON-RPC `SendMessage` request to the server over localhost. In production the server and client are independent services and can live in separate projects.
 
-`04_in_process_roundtrip.py` — focus on an executor that answers with a stateless `Message`:
+`04_roundtrip_server.py` — focus on an executor that answers with a stateless `Message`:
 
 ```python
 class EchoExecutor(AgentExecutor):
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-        text = get_message_text(context.message)
         reply = new_text_message(
-            f"echo: {text}", role=Role.ROLE_AGENT,
-            context_id=context.context_id, task_id=context.task_id,
+            f"echo: {get_message_text(context.message)}",
+            role=Role.ROLE_AGENT,
+            task_id=context.task_id,
+            context_id=context.context_id,
         )
         await event_queue.enqueue_event(reply)
 
@@ -418,44 +419,51 @@ class EchoExecutor(AgentExecutor):
         return
 ```
 
-Expected output (`uv run 04_in_process_roundtrip.py`, no API key needed, deterministic, full script below):
+Expected output (terminal 1: uv run 04_roundtrip_server.py; terminal 2: uv run 04_roundtrip_client.py — no API key needed, deterministic except generated IDs which are not printed, full scripts below):
 
 ```text
 result type: Message
 result role: ROLE_AGENT
 result text: echo: ping
-context id: ctx-42
+context id present: True
 ```
 
 What to notice:
 
-- **`AgentExecutor` has two methods.** `execute()` reads the incoming request from `RequestContext` and publishes events with `event_queue.enqueue_event(...)`; `cancel()` handles cancellation requests. The snippet shows the executor class, while the full script builds the handler and sends the request in `main()`.
+- **`AgentExecutor` has two methods.** `execute()` reads the incoming request from `RequestContext` and publishes events with `event_queue.enqueue_event(...)`; `cancel()` handles cancellation requests. The snippet shows the executor class, while the full server script wires it to `DefaultRequestHandler`, Starlette routes and a `uvicorn` entrypoint, and the client script sends the request over HTTP.
 - **`DefaultRequestHandler` orchestrates the protocol.** In `a2a-sdk 1.4.1`, `a2a.server.request_handlers.DefaultRequestHandler` is the v2 handler. It needs an executor, a task store (`InMemoryTaskStore` here) and the agent's `AgentCard`. The card must include its required fields and at least one skill, or the SDK logs a spec-compliance warning.
-- **A single `Message` event means a stateless reply.** Because `execute()` enqueues only a `Message`, `on_message_send()` returns that `Message` (not a `Task`), preserving the `context_id` from the request. To run stateful work you enqueue a `Task` first and then status/artifact events; that path is built and served over HTTP in [Your first A2A server](/a2a/03-first-a2a-server/).
-- **`context.message` is the user's `Message`.** `get_message_text()` extracts its text, and `context.context_id`/`context.task_id` are populated by the handler (with generated UUIDs when the client omitted them). The script overrides the request's `message_id` for reproducibility and asserts only stable fields.
-- **This is the core of every A2A server.** Lesson 3 of the course adds Starlette/FastAPI routes; [Client and tasks](/a2a/04-a2a-client-and-tasks/) adds the client side that discovers the card and calls these methods over HTTP.
+- **A single `Message` event means a stateless reply.** Because `execute()` enqueues only a `Message`, the handler returns that `Message` (not a `Task`), preserving the `context_id` from the request. To run stateful work you enqueue a `Task` first and then status/artifact events; that path is built and served over HTTP in [Your first A2A server](/a2a/03-first-a2a-server/).
+- **`context.message` is the user's `Message`.** `get_message_text()` extracts its text, and `context.context_id`/`context.task_id` are populated by the handler (with generated UUIDs when the client omitted them). The client asserts only stable fields and never prints generated IDs.
+- **This is the core of every A2A server.** The server script exposes the card route and the JSON-RPC route at `/`; lesson 3 breaks down the same Starlette route wiring and adds task-mode execution, and [Client and tasks](/a2a/04-a2a-client-and-tasks/) adds task operations over the same client API.
 
 <details>
-<summary>Full runnable script: <code>04_in_process_roundtrip.py</code></summary>
+<summary>Full runnable script: <code>04_roundtrip_server.py</code></summary>
 
 ```python
-import asyncio
+import os
+
+import uvicorn
+from starlette.applications import Starlette
 
 from a2a.helpers import get_message_text, new_text_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
-from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore
-from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Message, Role, SendMessageRequest
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Role
+
+PORT = int(os.environ.get("PORT", "8000"))
+BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
 class EchoExecutor(AgentExecutor):
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-        text = get_message_text(context.message)
         reply = new_text_message(
-            f"echo: {text}", role=Role.ROLE_AGENT,
-            context_id=context.context_id, task_id=context.task_id,
+            f"echo: {get_message_text(context.message)}",
+            role=Role.ROLE_AGENT,
+            task_id=context.task_id,
+            context_id=context.context_id,
         )
         await event_queue.enqueue_event(reply)
 
@@ -466,37 +474,65 @@ class EchoExecutor(AgentExecutor):
 card = AgentCard(
     name="Echo Agent", description="Echoes text back.", version="1.0.0",
     supported_interfaces=[AgentInterface(
-        url="http://127.0.0.1:8000", protocol_binding="JSONRPC", protocol_version="1.0"
+        url=BASE_URL, protocol_binding="JSONRPC", protocol_version="1.0"
     )],
     capabilities=AgentCapabilities(streaming=False),
     default_input_modes=["text/plain"], default_output_modes=["text/plain"],
     skills=[AgentSkill(
-        id="echo", name="Echo", description="Echo the user text.",
-        tags=["demo"], input_modes=["text/plain"], output_modes=["text/plain"],
+        id="echo", name="Echo", description="Echo the user text.", tags=["demo"],
+        input_modes=["text/plain"], output_modes=["text/plain"],
     )],
 )
+handler = DefaultRequestHandler(
+    agent_executor=EchoExecutor(), task_store=InMemoryTaskStore(), agent_card=card
+)
+app = Starlette(
+    routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, "/")
+)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+```
+
+</details>
+
+<details>
+<summary>Full runnable script: <code>04_roundtrip_client.py</code></summary>
+
+```python
+import asyncio
+import os
+
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.helpers import get_message_text, new_text_message
+from a2a.types import Message, Role, SendMessageRequest
+
+BASE_URL = os.environ.get("A2A_BASE_URL", "http://127.0.0.1:8000")
 
 
 async def main() -> None:
-    handler = DefaultRequestHandler(
-        agent_executor=EchoExecutor(),
-        task_store=InMemoryTaskStore(),
-        agent_card=card,
-    )
-    message = new_text_message("ping", role=Role.ROLE_USER, context_id="ctx-42")
-    message.message_id = "msg-1"
-    result = await handler.on_message_send(
-        SendMessageRequest(message=message), ServerCallContext()
-    )
-    print("result type:", type(result).__name__)
-    print("result role:", Role.Name(result.role))
-    print("result text:", get_message_text(result))
-    print("context id:", result.context_id)
-
-    assert isinstance(result, Message)
-    assert result.role == Role.ROLE_AGENT
-    assert get_message_text(result) == "echo: ping"
-    assert result.context_id == "ctx-42"
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10) as http:
+        card = await A2ACardResolver(http, BASE_URL).get_agent_card()
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http),
+        )
+        request = SendMessageRequest(
+            message=new_text_message("ping", role=Role.ROLE_USER)
+        )
+        async for chunk in client.send_message(request):
+            assert chunk.HasField("message")
+            reply = chunk.message
+            print("result type:", type(reply).__name__)
+            print("result role:", Role.Name(reply.role))
+            print("result text:", get_message_text(reply))
+            print("context id present:", bool(reply.context_id))
+            assert isinstance(reply, Message)
+            assert reply.role == Role.ROLE_AGENT
+            assert get_message_text(reply) == "echo: ping"
+            assert reply.context_id
+        await client.close()
 
 
 asyncio.run(main())

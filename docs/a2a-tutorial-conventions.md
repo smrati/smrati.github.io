@@ -104,6 +104,11 @@ Every tutorial includes a setup section near the top:
   delegation, task IDs, timestamps or other non-deterministic output can vary between runs.
   Also explain any server/transport assumption the lesson relies on (for example localhost
   port, streaming vs non-streaming, task store backend).
+- Explain that a real A2A **server and client are separate services/processes and often separate
+  projects**. For runnable tutorials, each normal lesson uses two files in the same demo project
+  — `NN_topic_server.py` and `NN_topic_client.py` — so the reader can run them in separate
+  terminals without creating two `uv` projects. In production the server can be deployed
+  independently and the client can live in another repo.
 
 ## 3. Focus snippets and full runnable scripts
 
@@ -120,10 +125,10 @@ stays reproducible.
 - Keep the snippet syntactically valid Python and avoid `...` placeholders; use real names from
   the script (for example `agent_card`, `executor`, `client`, `task`) and mention assumptions in
   the prose or caption.
-- Label it clearly as an excerpt from the runnable script, e.g.:
+- Label it clearly as an excerpt from the runnable script and which file it belongs to, e.g.:
 
   ````markdown
-  `03_first_server.py` — focus on the Agent Skill that advertises the agent's capability:
+  `03_first_server_server.py` — focus on the Agent Skill that advertises the agent's capability:
 
   ```python
   skill = AgentSkill(
@@ -142,38 +147,61 @@ stays reproducible.
 - Strip incidental domain complexity: tiny mock data, simple values, no invented services or
   realistic pipelines unless the lesson is about them.
 
-### 3.2 Full runnable script — collapsed in the same section
+### 3.2 Full runnable scripts — collapsed in the same section
 
-- Every lesson must still have a **complete, independently runnable script**: imports, server or
-  client setup, helpers, `print`s and `assert`s.
-- Keep it in a collapsible block in the **same section**, after the focus snippet, expected output,
-  and "What to notice":
+- **Normal lessons separate server and client into two files**, each a complete, independently
+  runnable script:
+  - `NN_topic_server.py` — imports, Agent Card/skills, `AgentExecutor`, request handler/task
+    store, ASGI app/route setup, and a real `uvicorn` entrypoint reading `PORT` (default `8000`,
+    binding `127.0.0.1`).
+  - `NN_topic_client.py` — imports, `A2ACardResolver`/`create_client` against
+    `A2A_BASE_URL` (default `http://127.0.0.1:<PORT>`), calls, `print`s and `assert`s. It must
+    exit cleanly.
+- Keep each file in its own collapsible block in the **same section**, after the focus snippet,
+  expected output, and "What to notice":
 
   ````markdown
   <details>
-  <summary>Full runnable script: <code>01_example.py</code></summary>
+  <summary>Full runnable script: <code>01_example_server.py</code></summary>
 
   ```python
-  # ...complete script...
+  # ...complete server script...
+  ```
+
+  </details>
+
+  <details>
+  <summary>Full runnable script: <code>01_example_client.py</code></summary>
+
+  ```python
+  # ...complete client script...
   ```
 
   </details>
   ````
 
+- **Testing lessons are the exception.** `11-testing-and-observability.md` is about testing
+  patterns; in-process `httpx.ASGITransport`/contract tests are allowed there when explicitly
+  labeled as tests. Include at least one real server-process smoke test with separate
+  server/client files where practical. In-process app+client scripts in normal usage lessons are
+  not allowed as the primary example.
+- **Protocol/model-only lessons** that only construct or inspect A2A types (messages, parts,
+  artifacts, cards, etc., with no server/client pair) may remain single-file.
 - Every code block in a tutorial must be either a focus snippet or a full runnable script.
   Do not leave stray, partial, or unverified code snippets anywhere in a page (including
   practice/checkpoint tasks).
 - No shared `_common` modules, no references to external `course/...` files, and no missing
   helpers. Only the setup template and focus snippets may be non-runnable in isolation.
-- Aim for **≤60 lines** per full script. If it is longer, look for boilerplate, extra examples,
-  or incidental domain logic to remove.
-- Put the **expected output** in a fenced `text` block before the collapsible full script,
-  captioned with the run command, e.g. `Expected output (uv run 01_example.py, full script below):`.
-  It must be captured from an actual local run of that exact full script.
+- Aim for **≤60 lines** per full script (server and client each). If longer, look for boilerplate,
+  extra examples, or incidental domain logic to remove.
+- Put the **expected output** in a fenced `text` block before the collapsible full scripts,
+  captioned with the run order, e.g. `Expected output (terminal 1: uv run 01_server.py; terminal 2: uv run 01_client.py — full scripts below):`.
+  It must be captured from an actual paired local run of those exact scripts. Suppress or
+  normalize startup noise; label server/client lines if both are shown.
 - Where output is non-deterministic (model wording, task IDs, timestamps, stream timing, event
   ordering), say so explicitly in the expected-output caption and assert only stable facts.
-- Include `assert` lines in the full script (either live or commented as `# assert ...`) so
-  readers can verify programmatically.
+- Include `assert` lines in the client script (and server-side asserts where useful) so readers
+  can verify programmatically.
 - Keep example code simple and focused on the concept (tiny arithmetic, weather, mock notes,
   mock order lookup). Prefer `os.environ["..."]` over `os.getenv(...)` where missing config
   should fail loudly.
@@ -186,9 +214,13 @@ stays reproducible.
 - Use explicit typed A2A objects (`AgentCard`, `AgentSkill`, `Message`, `Part`, `Artifact`,
   `Task`, `TaskStatus`) and the SDK's helper/client APIs rather than hand-rolled JSON-RPC
   envelopes unless the lesson is about the wire format.
-- Full scripts must exit cleanly. Avoid `uvicorn.run(...)` blocking the verification run; use
-  in-process ASGI/TestClient tests or start a local server on an ephemeral port with readiness
-  polling and guaranteed termination. Kill/close servers and httpx clients in `finally` blocks.
+- Server scripts are real entrypoints and are expected to block while serving (typically
+  `uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))`). Client scripts
+  must exit cleanly and connect over `A2A_BASE_URL` (default `http://127.0.0.1:<PORT>`); never
+  import the server app into a normal client script or use `httpx.ASGITransport` there.
+- Verification starts the server on a free localhost port, polls readiness (Agent Card endpoint
+  or health route), runs the client with `A2A_BASE_URL`, then terminates the server in `finally`.
+  Testing-lesson ASGI tests may use in-process transport and must be labeled as tests.
 - Never print random task IDs, context IDs, timestamps, or generated event IDs in expected
   output unless normalized or explicitly captioned as varying. Assert stable fields and IDs
   are present.
@@ -232,7 +264,7 @@ stays reproducible.
 
 ## 6. Verification workflow
 
-1. Write each full runnable script as a temp script in the shared verification project
+1. Write each full runnable script as a temp file in the shared verification project
    `/Volumes/my_slow_dis/learning/manifold_agent_course` (it has `.env`, the
    LangChain/LangGraph/FastMCP dependencies, and `a2a-sdk[all]`) and run it with `uv run` from
    that directory. Do not write tutorial code from memory or guess A2A SDK APIs; verify the exact
@@ -242,21 +274,26 @@ stays reproducible.
      is needed and why, and wait for their confirmation.
    - A2A examples can use the same `.env` / `LAB_LLM_*` model endpoint for any LLM-backed
      verification.
-2. Paste the real captured output into the tutorial.
-3. After writing the markdown, **extract the complete scripts from the `<details>` blocks in the
-   final markdown** and re-run them to confirm they pass and match the expected outputs (a small
-   regex extraction script works well). Focus snippets are explanatory excerpts and are not run
-   standalone, though they should be syntactically valid Python.
-4. Delete temporary verification scripts and stop any local test servers.
-5. Grep for leaked keys.
-6. Run the site build and confirm success:
+2. Verify paired scripts as real processes: pick a free localhost port, start `*_server.py` with
+   `PORT=<free>`, poll `/.well-known/agent-card.json` (or health route) until ready, run
+   `*_client.py` with `A2A_BASE_URL=http://127.0.0.1:<port>`, capture stdout, then terminate the
+   server in `finally`. Testing-lesson in-process ASGI scripts can run directly but must be
+   clearly tests.
+3. Paste the real captured output into the tutorial.
+4. After writing the markdown, **extract the complete scripts from the `<details>` blocks in the
+   final markdown** (using their filenames) and re-run them to confirm they pass and match the
+   expected outputs. Focus snippets are explanatory excerpts and are not run standalone, though
+   they should be syntactically valid Python.
+5. Delete temporary verification scripts and stop any local test servers.
+6. Grep for leaked keys.
+7. Run the site build and confirm success:
 
    ```bash
    cd /Volumes/my_slow_dis/learning/smrati.github.io
    npm run build
    ```
 
-7. Confirm TOC anchors match headings and the page count/build output includes the page.
+8. Confirm TOC anchors match headings and the page count/build output includes the page.
 
 ## 7. Quick checklist for a new/rewritten tutorial
 
@@ -266,18 +303,20 @@ stays reproducible.
 - [ ] Table of contents with valid anchors
 - [ ] Setup: prerequisites, `uv add`, note about API key needs, `.env` placeholder when used,
       shared model setup when used, safety caution
-- [ ] Each lesson has a short focus snippet (≤15 lines, one concept) with assumptions clear
-- [ ] Each lesson has captured expected output, "what to notice", and a collapsible full runnable
-      script in the same section
-- [ ] Full scripts are complete, lean (aim ≤60 lines), cleanly exiting, and strip incidental
-      domain complexity
+- [ ] Each lesson has a short focus snippet (≤15 lines, one concept) with file label and assumptions clear
+- [ ] Normal lessons use separate `*_server.py` and `*_client.py` full scripts; client connects via real HTTP transport
+- [ ] Testing lesson ASGI tests are clearly labeled; include a real server-process smoke test
+- [ ] Each lesson has captured expected output (with run order), "what to notice", and collapsible
+      full runnable scripts in the same section
+- [ ] Full scripts are complete, lean (aim ≤60 lines each), and strip incidental domain complexity
+- [ ] Server scripts read `PORT` and bind localhost; client scripts read `A2A_BASE_URL` and exit cleanly
 - [ ] A2A APIs verified against the installed SDK version and official docs (v1.0 conventions)
 - [ ] Non-deterministic parts called out; random IDs/timestamps not printed; deterministic asserts
-      present in full scripts
+      present in client/full scripts
 - [ ] No shared helper modules or external `course/...` references
 - [ ] Every code block is a focus snippet or full runnable script; no stray unverified snippets
 - [ ] No real key anywhere; grep confirms only `your-key-here`
-- [ ] Full scripts extracted from `<details>` re-run and match
+- [ ] Extracted paired server/client scripts re-run as real processes and match
 - [ ] No secrets leaked through messages, artifacts, Agent Cards, or logs
 - [ ] Temp scripts and servers cleaned up
 - [ ] `npm run build` passes

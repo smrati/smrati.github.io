@@ -105,13 +105,21 @@ model = ChatOpenAI(
 
 ## 4. Running the labs
 
-Each lesson shows a short **focus snippet** for the concept, the expected output from an actual run, and a collapsible **Full runnable script** containing the complete program. Copy the full script into a new file and run it:
+Each lesson shows a short **focus snippet** for the concept, the expected output from an actual run, and collapsible **Full runnable scripts**. Normal lessons use two separate files — a server and a client — because that is how A2A works in production:
+
+- `NN_topic_server.py` — a standalone A2A server with Agent Card, request handler, task store, ASGI routes and a `uvicorn` entrypoint reading `PORT` (default `8000`).
+- `NN_topic_client.py` — a client that resolves the Agent Card and sends requests over HTTP using `A2A_BASE_URL` (default `http://127.0.0.1:8000`).
+
+Copy both files into the same project directory and run the server in one terminal and the client in another:
 
 ```bash
-uv run 01_first_server.py
+# terminal 1
+uv run 01_first_server_server.py
+# terminal 2
+uv run 01_first_server_client.py
 ```
 
-Scripts that start a server use in-process ASGI tests or a local server on an ephemeral port that is shut down before the script exits. Where an example makes real model calls, wording and timing can vary; lesson captions call this out.
+The testing lesson explicitly shows in-process ASGI contract tests as a fast test pattern and a real server-process smoke test. Where an example makes real model calls, wording and timing can vary; lesson captions call this out.
 
 Where a lesson quotes numbers or outputs, they come from a run on a given day, and non-deterministic parts are called out explicitly.
 
@@ -120,8 +128,8 @@ Where a lesson quotes numbers or outputs, they come from a run on a given day, a
 ## 5. The rules the labs follow
 
 - **Credentials never appear in source.** Scripts that call a model read `LAB_LLM_BASE_URL`, `LAB_LLM_API_KEY` and `LAB_LLM_MODEL` from `.env`; only the placeholder appears in tutorials.
-- **Complete scripts, no shared helpers.** Each full script includes its own imports, server or client setup, tiny mock data and assertions. Copy it from the collapsible block and run it.
-- **One concept per script.** Focus snippets stay short and strip incidental complexity; full scripts stay lean (aim for 60 lines or fewer) and exit cleanly.
+- **Complete scripts, no shared helpers.** Server and client are separate full scripts, each with its own imports, setup, tiny mock data and assertions. Copy both from the collapsible blocks and run them as separate processes.
+- **One concept per lesson.** Focus snippets stay short and strip incidental complexity; full scripts stay lean (aim for 60 lines or fewer each). Client scripts exit cleanly; server scripts are real long-running entrypoints.
 - **A2A v1.0 APIs are verified.** Every script is checked against the installed `a2a-sdk`, not assumed from memory or older v0.3 docs.
 - **The script is the source of truth.** Every full script is extracted from its article and re-run during verification, and expected output is captured from that exact script. Focus snippets are excerpts of the same script, not separate code.
 
