@@ -40,6 +40,9 @@ export default defineConfig({
 			title: 'Still Compiling',
 			description: 'Notes on software engineering, AI, and distributed systems — measured, runnable, still compiling.',
 			customCss: ['katex/dist/katex.min.css', './src/styles/quiz.css'],
+			components: {
+				PageTitle: './src/components/PageTitle.astro',
+			},
 			social: [
 				{
 					icon: 'github',
