@@ -27,7 +27,7 @@ defend the whole thing.
 
 1. [How the sprint is built](#1-how-the-sprint-is-built)
 2. [The days so far](#2-the-days-so-far)
-3. [Day 1 to Day 8](#3-day-1-to-day-8)
+3. [Day 1 to Day 9](#3-day-1-to-day-9)
 4. [The rules](#4-the-rules)
 
 ---
@@ -68,12 +68,13 @@ when their article is written, using that article as the source of truth.
 | 6 | [Agentic AI Fundamentals and Architecture](/agents/agentic-ai-fundamentals/) | LLM workflows versus agents, ReAct, tool calling, memory and state, single versus multi-agent, LangGraph, MCP, production concerns |
 | 7 | [Advanced RAG: Production-Grade Retrieval Augmented Generation](/rag/advanced-rag/) | Ingestion, chunking, embeddings, pgvector, retrieval strategies, reranking, evaluation and multi-tenant security |
 | 8 | [Advanced Agentic AI with LangGraph](/agents/advanced-agentic-ai-langgraph/) | Planning, routing, tool execution, state management, persistence, human approval, error recovery and multi-agent orchestration |
+| 9 | [Advanced RAG and Agentic RAG](/rag/agentic-rag/) | Query routing, query transformation, hybrid retrieval, multi-hop reasoning, Graph RAG, agentic retrieval with LangGraph, security, evaluation and production architecture |
 
-**Next up:** Day 9 - Advanced RAG and Agentic RAG Integration: query routing, corrective retrieval, Graph RAG, multi-hop reasoning, retrieval agents and production knowledge architectures.
+**Next up:** Day 10 - Production Agentic AI Systems: agent evaluation, observability, reliability, security, guardrails, human-in-the-loop, model selection, cost optimisation and deployment strategies.
 
 ---
 
-## 3. Day 1 to Day 8
+## 3. Day 1 to Day 9
 
 **Day 1 - Solution Architecture Fundamentals.**
 
@@ -173,7 +174,20 @@ Day 8 ends with an architecture choice for an agent that retrieves from PostgreS
 > with multiple specialised subgraphs, or a single agent with multiple tools?
 > Which architecture would you choose, and why?
 
-All eight days share the same shape, and it is worth noticing what that shape
+**Day 9 - Advanced RAG and Agentic RAG.**
+
+- The [lesson](/rag/agentic-rag/) - traditional versus advanced versus agentic RAG, query routing and retrieval routing, query rewriting, contextual rewriting, expansion, multi-query, HyDE, decomposition and step-back prompting, dense and sparse retrieval with RRF and cross-encoder reranking, multi-hop retrieval planning, evidence aggregation and conflicting evidence, retrieval budgets and stopping conditions, Graph RAG with entity resolution and traversal, an Agentic RAG workflow built with LangGraph, PostgreSQL and pgvector retrieval with tenant and document ACLs, retrieval and answer-generation evaluation, agentic RAG security, and the production architecture.
+- The assignments - five hands-on assignments: an advanced retrieval benchmark over 100 technical documents, a multi-hop Agentic RAG workflow in LangGraph, a Graph RAG knowledge graph compared against vector-only retrieval, security testing across two tenants, and a 50-question evaluation suite comparing five RAG architectures on accuracy and cost.
+
+Day 9 ends with a design challenge for an enterprise knowledge assistant serving 500 organisations, 100,000 users, 10 million documents and 100,000 queries per day, with PostgreSQL and pgvector, a knowledge graph for service dependencies, historical ticket and application log retrieval, document-level permissions, evidence-backed answers and 99.9% availability:
+
+> Draw the complete architecture, explain exactly what happens when a user asks
+> a complex question, decide when to use vector search, BM25, SQL, graph
+> traversal and live APIs, describe agent behaviour and stopping conditions, and
+> cover security, evaluation, reliability and the trade-offs behind every
+> component you chose.
+
+All nine days share the same shape, and it is worth noticing what that shape
 teaches: **measure, find the constraint, relieve it, re-measure.** Day 1 is
 where you decide the shape. Day 2 is where you find out whether it was
 right. Day 3 is where the system stops being one process and failure becomes
@@ -184,6 +198,9 @@ starts choosing actions - and where the architecture has to decide how much
 autonomy to allow. Day 7 is where the knowledge those agents depend on becomes
 a retrieval system you have to tune, secure and measure. Day 8 is where that
 agent becomes a system you can pause, resume, retry, secure and observe.
+Day 9 is where retrieval stops being a fixed pipeline and becomes a set of
+decisions - which source, which query, how many hops, when to stop - and
+where you have to bound, secure and measure those decisions.
 
 **Companion notes.**
 

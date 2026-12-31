@@ -1982,7 +1982,7 @@ Explain your decision in terms of complexity, reliability, scalability, state ma
 
 ---
 
-**Continue:** [The 20-Day Architecture Sprint](/system-design/00-course-map/) - Day 9, Advanced RAG and Agentic RAG Integration.
+**Continue:** [Day 9: Advanced RAG and Agentic RAG](/rag/agentic-rag/) - query routing, corrective retrieval, Graph RAG, multi-hop reasoning, retrieval agents and production knowledge architectures.
 
 **Companion notes:**
 
